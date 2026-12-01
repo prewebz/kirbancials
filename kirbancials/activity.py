@@ -31,6 +31,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from kirbancials.clock import phoenix_date, to_phoenix
 from kirbancials.data import DataOrigin, FinanceDataError
 from kirbancials.schema import DEFAULT_ACCOUNT
 from kirbancials.sources import loan_accounts
@@ -155,7 +156,7 @@ def latest_account_balances(balances: pd.DataFrame | None) -> list[AccountBalanc
     found: list[AccountBalance] = []
     for record in frame.to_dict("records"):
         stamp = record["_as_of"]
-        as_of = None if pd.isna(stamp) else pd.Timestamp(stamp).date()
+        as_of = None if pd.isna(stamp) else phoenix_date(stamp)
         found.append(
             AccountBalance(
                 account=str(record["_name"]),
@@ -331,12 +332,8 @@ def _without_loans(rows: pd.DataFrame) -> pd.DataFrame:
 def format_synced(stamp: pd.Timestamp | None) -> str | None:
     if stamp is None or pd.isna(stamp):
         return None
-    value = pd.Timestamp(stamp)
-    if value.tzinfo is None:
-        value = value.tz_localize("UTC")
-    else:
-        value = value.tz_convert("UTC")
-    return value.strftime("%Y-%m-%d %H:%M UTC")
+    value = to_phoenix(stamp)
+    return value.strftime("%Y-%m-%d %H:%M %Z")
 
 
 def _read_transactions(src: object) -> pd.DataFrame:

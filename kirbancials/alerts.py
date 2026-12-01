@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from datetime import date
 
 import pandas as pd
+
+from kirbancials.clock import phoenix_today
 import streamlit as st
 
 from kirbancials.data import FinanceDataError
@@ -306,7 +308,7 @@ def dismiss_key(alert_id: str) -> str:
 
 def render_alerts() -> None:
     """Draw the alerts page. Login has already run in the entrypoint."""
-    today = date.today()
+    today = phoenix_today()
     loaded = resolve_alerts()
     st.caption(f"As of {today.isoformat()}")
     if loaded.warning:
