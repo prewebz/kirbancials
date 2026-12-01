@@ -2,7 +2,7 @@
 
 Personal finance dashboard for credit card statement summaries and other expenses. It is a [Streamlit](https://streamlit.io/) app meant to run as a free Python web service on [Render](https://render.com/).
 
-After login the landing page is **Profit & Loss**, the overview. **Alerts** is the next page in the sidebar. **Balance Sheet** follows Alerts. **Vehicles** follows Balance Sheet. **Bills** follows Vehicles. **VWH P&L** follows Bills. **JD** follows VWH P&L. Profit & Loss totals cash income and expenses for a period you pick. Each expense name links to that source, and each income total links to that income source. **Daily spending** and **Monthly statements** stay available from the sidebar.
+After login the landing page is **Profit & Loss**, the overview. **Alerts** is the next page in the sidebar. **Balance Sheet** follows Alerts. **Vehicles** follows Balance Sheet. **Bills** follows Vehicles. **CF Planning** follows Bills. **VWH P&L** follows CF Planning. **JD** follows VWH P&L. Profit & Loss totals cash income and expenses for a period you pick. Each expense name links to that source, and each income total links to that income source. **Daily spending** and **Monthly statements** stay available from the sidebar.
 
 Expense sources are registered in `kirbancials/sources.py`. Citibank - 7690 reads transactions for `Citi AAdvantage card ending 7690`. Nordstrom reads statement months for `Nordstrom card ending 5488`. Any other Account in the data is still listed under its own name. See [Adding sources](#adding-sources).
 
@@ -71,6 +71,35 @@ Amount sign: positive is a charge, negative is a payment, refund, or credit. Row
 ### JD cards
 
 JD tracks one person's cards, a store card, and ATM withdrawals. The app reads `FINANCE_JD_CARDS_CSV` (plain CSV text) or `FINANCE_JD_CARDS_CSV_GZ` (base64 of gzip-compressed CSV; `_GZ` wins when both are set), then `/etc/secrets/jd_cards.csv`, then `sample_data/jd_cards.csv`. Columns, in order: Transaction ID, Date, Card, Kind, Merchant, Description, Amount, Pending, Category, Source. Date is `YYYY-MM-DD` in America/Phoenix. Kind is Charge, Credit, Payment, or ATM. Amount uses the Plaid sign: positive is money out for a charge or an ATM withdrawal, and negative is a credit or a payment. Net spend is charges plus ATM plus credits. Payments are not spend. A card labeled `Citi 7690` is split on the By card table into Airlines and Other. Airlines means a travel category such as `Travel:Airlines`, `Airlines`, or `Airfare`, or a merchant or description that names a common airline. Airline credits reduce that total. Do not commit the CSV. On Render, set the variable on the service **Environment** page.
+
+### CF Planning
+
+CF Planning is the sidebar page after Bills. It is a forward plan of income, bills, and one-off costs, and how far a shortfall would draw on other assets. The view is 12 months or 24 months, starting at `plan_start`. Logging in once covers it.
+
+The app reads the first source that exists:
+
+1. `FINANCE_CF_PLAN_CSV_GZ` — base64 of gzip-compressed text. This wins when both variables are set. Keep the base64 text under 60 KB.
+2. `FINANCE_CF_PLAN_CSV` — the same text, plain.
+3. `/etc/secrets/cf_plan.csv` — a Render secret file.
+4. `sample_data/cf_plan.csv` — fake sample. A banner says so.
+
+If none of those exist, the page says `No CF Planning data is configured. Set FINANCE_CF_PLAN_CSV_GZ to load this page.` Do not commit the live file. On Render, set the variable on the service **Environment** page. Leave both unset and the page uses the fake sample.
+
+The file is several CSV tables. Each table starts with a marker row `CF_PLAN_TABLE,<name>`, then a header row, then data rows. The tables are `months`, `due_items`, `cards`, `actuals`, and `meta`. `months` and `meta` are required. The others may be empty.
+
+`months` has one row per calendar month. `Month` is `YYYY-MM`. The page shows those columns. It does not rebuild them from bank transactions. Include `income`, `income_excl_lbsf`, `exp_card_everyday`, `exp_cards_full`, `exp_cards_min`, `exp_cards_deferred`, `exp_one_off`, `exp_other`, `exp_other_excl_lbsf`, `exp_loc_interest`, `exp_loc_interest_excl_lbsf`, `expenses_full`, `expenses_min`, `net_full`, `net_min`, `net_full_excl_lbsf`, `net_min_excl_lbsf`, and the matching `cumulative_*` and `bs_drain_*` columns. `exp_checking_unobserved` may stay `0` until checking-paid bills (HOA, utilities, and similar) are known. When `meta` has `checking_gap`, that caption is shown.
+
+`due_items` header: `Date,Description,Amount,Category,Status,Notes`. A `$0` row stays on the list. The page does not save edits. Send a new due item and the CSV is updated separately.
+
+`cards` header: `Card,DueDate,StatementBalance,MinimumDue,FullPayAmount,MinimumPayAmount,StatementSource,MinSource,Notes`. A missing statement or minimum stays on the list.
+
+`actuals` header: `Month,Income,Expenses,Net,PlanIncome,PlanExpenses,PlanNet,FrozenOn,Scenario`. It may be empty. A month that is present is plan versus actual. The plan freezes on the 1st (`FrozenOn` and `meta.frozen_on`). A later due item does not rewrite a frozen month.
+
+`meta` is `Key,Value`. Keys include `as_of`, `timezone`, `plan_start`, `plan_end`, `frozen_on`, `default_scenario`, `everyday_card_spend`, `card_rule`, and `lbsf_rule`.
+
+Include LBSF note is on by default. Those columns keep the earmarked receipt and the matching principal paydown. Off uses the `*_excl_lbsf` columns: both the receipt and the paydown are left out, and line-of-credit interest stays at the starting level. The receipt does not cover living or operating shortfalls. The only cash benefit is lower interest over time. Pay card statements in full is the default and uses the `*_full` columns. Pay card minimums only uses the `*_min` columns. That lowers cash out in the current month. The difference, `exp_cards_deferred`, is still owed. It is not a 12-month saving, and interest on the unpaid balance is not modeled. Everyday card spend is not added on top of the current month's statement. Later months use that run-rate as the next statement, paid in full under both choices.
+
+`CF_SAMPLE_TODAY=YYYY-MM-DD` is read only when the bundled sample is the source. It pins the this-month marker for a test or a screenshot. Every other source uses the America/Phoenix clock.
 
 ### Current balances
 
@@ -414,7 +443,7 @@ A profit-and-loss CSV that cannot be read shows a warning and no figures. The wa
 - Statement-file income: set `Source Kind` to `income` and put the amount in `Income` (or in `Net Spend` if that column is the amount). That stays on the statement summary. It does not change Profit & Loss cash income.
 - A new kind with its own total rules: add one `SourceKind` entry in `kirbancials/schema.py`.
 
-Statement loading lives in `kirbancials/data.py`. Transactions and balances live in `kirbancials/activity.py`. Asset rows live in `kirbancials/assets.py`. The balance sheet lives in `kirbancials/balance_sheet.py`. Bills, property taxes, and entity fees live in `kirbancials/bills.py`. Finance alerts live in `kirbancials/alerts.py`. The VWH portfolio lives in `kirbancials/vwh.py`. Trending math lives in `kirbancials/vwh_trend.py`. The JD page lives in `kirbancials/jd.py`.
+Statement loading lives in `kirbancials/data.py`. Transactions and balances live in `kirbancials/activity.py`. Asset rows live in `kirbancials/assets.py`. The balance sheet lives in `kirbancials/balance_sheet.py`. Bills, property taxes, and entity fees live in `kirbancials/bills.py`. Finance alerts live in `kirbancials/alerts.py`. The VWH portfolio lives in `kirbancials/vwh.py`. Trending math lives in `kirbancials/vwh_trend.py`. The JD page lives in `kirbancials/jd.py`. The CF Planning page lives in `kirbancials/cf_plan.py`.
 
 ## Deploy on Render
 
@@ -464,5 +493,6 @@ Do not commit them. On the service **Environment** page:
 - **VWH P&L.** Set `FINANCE_VWH_PL_CSV` to the raw CSV. The header is `Month,Property ID,Address,Section,Account Number,Account Name,Amount,Source`. Plain text, not gzipped. Leave it unset and the page says `No VWH P&L data yet`.
 - **VWH property tax.** Set `FINANCE_VWH_TAX_CSV` to the raw CSV. The header is `Pay Year,Property ID,Address,Parcel,Spring Tax,Fall Tax,Annual Tax,Spring Status,Fall Status`. Plain text, not gzipped. Leave it unset and Trending still shows the run rate, and says property tax data isn't loaded yet.
 - **JD.** Set `FINANCE_JD_CARDS_CSV` to the raw CSV, or `FINANCE_JD_CARDS_CSV_GZ` to base64 of gzip CSV. The header is `Transaction ID,Date,Card,Kind,Merchant,Description,Amount,Pending,Category,Source`. Leave both unset and the page uses the fake sample.
+- **CF Planning.** Set `FINANCE_CF_PLAN_CSV_GZ` to base64 of gzip text, or `FINANCE_CF_PLAN_CSV` to the raw text. The file is marker tables (`CF_PLAN_TABLE,<name>`), not one header. Leave both unset and the page uses the fake sample.
 
 Until those are set, the deployed app shows the fake samples and a banner. If the transaction sample file is missing as well, Daily spending says `No transaction data yet`. VWH P&L says `No VWH P&L data yet` until `FINANCE_VWH_PL_CSV` is set.
