@@ -1,0 +1,66 @@
+Transaction ID,Date,Card,Kind,Merchant,Description,Amount,Pending,Category,Source
+jd-001,2026-09-06,Sample Card A ending 1111,Charge,Sample Grocery,weekly basket,28.40,false,Groceries,card feed
+jd-002,2026-09-08,Sample Card B ending 2222,Charge,Sample Boutique,window display,64.00,false,Shopping,card feed
+jd-003,2026-09-10,Sample Store Card ending 3333,Charge,Sample Boutique,fall item,42.18,false,Shopping,statement
+jd-004,2026-09-12,Citi 7690,Charge,Sample Books,novel,18.00,false,Shopping,card feed
+jd-005,2026-09-14,Sample Card A ending 1111,Charge,Sample Gas,fill-up,41.20,false,Transport,card feed
+jd-006,2026-09-16,Sample Cash ATM,ATM,Sample Cash ATM,cash withdrawal,60.00,false,Cash,bank
+jd-007,2026-09-18,Sample Card B ending 2222,Charge,Sample Cafe,lunch,12.75,false,Dining,card feed
+jd-008,2026-09-20,Sample Card A ending 1111,Credit,Sample Boutique,return,-15.00,false,Shopping,card feed
+jd-009,2026-09-22,Sample Store Card ending 3333,Charge,Sample Online Shop,household order,33.10,false,Family Shopping:Amazon,statement
+jd-010,2026-09-24,Sample Card B ending 2222,Charge,Sample Hardware,supplies,27.60,false,Household,card feed
+jd-011,2026-09-26,Sample Card A ending 1111,Charge,sample grocery,weekly basket,19.40,false,Groceries,card feed
+jd-012,2026-09-28,Sample Card A ending 1111,Payment,Sample Payment,card payment,-80.00,false,Payment,bank
+jd-013,2026-09-30,Citi 7690,Charge,Alaska Airlines,sample fare,88.00,false,Travel:Airlines,card feed
+jd-014,2026-10-02,Sample Card A ending 1111,Charge,Sample Grocery,weekly basket,36.25,false,Groceries,card feed
+jd-015,2026-10-03,Sample Card B ending 2222,Charge,Sample Market,produce,22.50,false,Groceries,card feed
+jd-016,2026-10-04,Citi 7690,Charge,Alaska Airlines,sample fare,150.00,false,Travel:Airlines,card feed
+jd-017,2026-10-06,Sample Store Card ending 3333,Charge,Sample Boutique,accessory,36.00,false,Shopping,statement
+jd-018,2026-10-07,Sample Cash ATM,ATM,Sample Cash ATM,cash withdrawal,40.00,false,Cash,bank
+jd-019,2026-10-08,Sample Card A ending 1111,Charge,Sample Pharmacy,refill,14.80,false,Household,card feed
+jd-020,2026-10-10,Sample Card B ending 2222,Charge,Sample Gas,fill-up,48.30,false,Transport,card feed
+jd-021,2026-10-11,Citi 7690,Charge,Sample Grocery,weekly basket,24.60,false,Groceries,card feed
+jd-022,2026-10-13,Sample Card A ending 1111,Charge,Sample Cafe,lunch,9.10,false,Dining,card feed
+jd-023,2026-10-14,Sample Store Card ending 3333,Charge,Sample Online Shop,gift,54.30,false,Family Shopping:Amazon,statement
+jd-024,2026-10-16,Sample Card B ending 2222,Credit,Sample Boutique,return,-22.00,false,Shopping,card feed
+jd-025,2026-10-18,Citi 7690,Charge,Sample Boutique,gift,40.00,false,Shopping,card feed
+jd-026,2026-10-19,Sample Card A ending 1111,Charge,Sample Hardware,supplies,18.75,false,Household,card feed
+jd-027,2026-10-20,Sample Card B ending 2222,Payment,Sample Payment,card payment,-100.00,false,Payment,bank
+jd-028,2026-10-22,Sample Cash ATM,ATM,Sample Cash ATM,cash withdrawal,80.00,false,Cash,bank
+jd-029,2026-10-24,Sample Card A ending 1111,Charge,Sample Grocery,weekly basket,31.40,false,,card feed
+jd-030,2026-10-26,Sample Store Card ending 3333,Charge,Sample Books,novel,11.50,false,Shopping,statement
+jd-031,2026-10-28,Sample Card B ending 2222,Charge,Sample Cafe,dinner,27.00,false,Dining,card feed
+jd-032,2026-10-30,Citi 7690,Credit,Delta,sample refund,-20.00,false,Travel:Airlines,card feed
+jd-033,2026-11-01,Sample Cash ATM,ATM,Sample Cash ATM,cash withdrawal,80.00,false,Cash,bank
+jd-034,2026-11-02,Citi 7690,Charge,Delta,sample fare,240.00,false,Travel:Airlines,card feed
+jd-035,2026-11-03,Citi 7690,Charge,Sample Grocery,weekly basket,54.20,false,Groceries,card feed
+jd-036,2026-11-03,Sample Card A ending 1111,Charge,Sample Grocery,weekly basket,42.18,false,Groceries,card feed
+jd-037,2026-11-04,Sample Card A ending 1111,Charge,sample grocery,weekly basket,18.40,false,Groceries,card feed
+jd-038,2026-11-05,Citi 7690,Charge,United Airlines,sample fare,180.50,false,Airfare,card feed
+jd-039,2026-11-05,Sample Card B ending 2222,Charge,Sample Boutique,window display,70.00,false,Shopping,card feed
+jd-040,2026-11-06,Sample Card A ending 1111,Charge,Sample Cafe,lunch,14.75,false,Dining,card feed
+jd-041,2026-11-07,Sample Cash ATM,ATM,Sample Cash ATM,cash withdrawal,40.00,false,Cash,bank
+jd-042,2026-11-07,Sample Card B ending 2222,Charge,Sample Hardware,supplies,33.25,false,Household,card feed
+jd-043,2026-11-08,Citi 7690,Charge,Sample Cafe,lunch,16.75,false,Dining,card feed
+jd-044,2026-11-08,Sample Card A ending 1111,Payment,Sample Payment,card payment,-120.00,false,Payment,bank
+jd-045,2026-11-09,Citi 7690,Charge,Southwest,sample fare,96.40,false,Airlines,card feed
+jd-046,2026-11-09,Sample Store Card ending 3333,Charge,Sample Boutique,fall item,88.00,false,Shopping,statement
+jd-047,2026-11-10,Sample Store Card ending 3333,Charge,Sample Boutique,accessory,36.25,false,Shopping,statement
+jd-048,2026-11-11,Citi 7690,Charge,Sample Pharmacy,refill,22.40,false,Household,card feed
+jd-049,2026-11-11,Sample Card B ending 2222,Charge,Sample Market,produce,21.15,false,Groceries,card feed
+jd-050,2026-11-12,Citi 7690,Charge,American Airlines,sample ticket,310.00,false,Travel,card feed
+jd-051,2026-11-12,Sample Card A ending 1111,Charge,Sample Online Shop,household order,29.99,false,Family Shopping:Amazon,card feed
+jd-052,2026-11-13,Sample Store Card ending 3333,Charge,Sample Online Shop,gift,44.00,false,Family Shopping:Amazon,statement
+jd-053,2026-11-13,Citi 7690,Charge,Sample Hotel,sample stay,70.00,false,Travel,card feed
+jd-054,2026-11-14,Citi 7690,Credit,Delta,sample refund,-45.00,false,Travel:Airlines,card feed
+jd-055,2026-11-14,Sample Card A ending 1111,Credit,Sample Boutique,return,-22.50,false,Shopping,card feed
+jd-056,2026-11-15,Sample Card A ending 1111,Charge,Sample Grocery,weekly basket,36.10,true,Groceries,card feed
+jd-057,2026-11-16,Sample Card B ending 2222,Charge,Sample Gas,fill-up,39.90,false,Transport,card feed
+jd-058,2026-11-16,Citi 7690,Payment,Sample Payment,card payment,-150.00,false,Payment,bank
+jd-059,2026-11-17,Sample Store Card ending 3333,Charge,Sample Books,novel,19.99,false,Shopping,statement
+jd-060,2026-11-18,Citi 7690,Charge,JetBlue,sample fare,64.25,true,Airfare,card feed
+jd-061,2026-11-18,Sample Card A ending 1111,Charge,Sample Gas,fill-up,46.80,false,Transport,card feed
+jd-062,2026-11-19,Sample Card B ending 2222,Charge,Sample Cafe,dinner,23.10,false,Dining,card feed
+jd-063,2026-11-19,Sample Card A ending 1111,Charge,Sample Grocery,weekly basket,12.40,false,Groceries,card feed
+jd-064,2026-11-20,Sample Cash ATM,ATM,Sample Cash ATM,cash withdrawal,55.00,false,Cash,bank
+jd-065,2026-11-20,Sample Card B ending 2222,Credit,Sample Market,return,-8.00,false,Groceries,card feed
