@@ -179,16 +179,23 @@ def _blank_text(value: object) -> str:
     return str(value).strip()
 
 
-def decode_transactions_gz(payload: str) -> str:
-    """Decode base64(gzip(csv text)) from FINANCE_TRANSACTIONS_CSV_GZ."""
-    compact = "".join(payload.split())
+def decode_gzip_csv(payload: str, env_name: str = "FINANCE_TRANSACTIONS_CSV_GZ") -> str:
+    """Decode base64(gzip(csv text)).
+
+    `env_name` is the variable that held the payload. A bad payload names
+    that variable and does not include the payload itself.
+    """
+    compact = "".join(str(payload).split())
     try:
         compressed = base64.b64decode(compact, validate=False)
         return gzip.decompress(compressed).decode("utf-8-sig")
     except Exception as exc:
-        raise FinanceDataError(
-            "FINANCE_TRANSACTIONS_CSV_GZ could not be decoded."
-        ) from exc
+        raise FinanceDataError(f"{env_name} could not be decoded.") from exc
+
+
+def decode_transactions_gz(payload: str) -> str:
+    """Decode base64(gzip(csv text)) from FINANCE_TRANSACTIONS_CSV_GZ."""
+    return decode_gzip_csv(payload, "FINANCE_TRANSACTIONS_CSV_GZ")
 
 
 def resolve_transactions(

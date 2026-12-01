@@ -2,7 +2,7 @@
 
 Personal finance dashboard for credit card statement summaries and other expenses. It is a [Streamlit](https://streamlit.io/) app meant to run as a free Python web service on [Render](https://render.com/).
 
-After login the landing page is **Profit & Loss**, the overview. **Alerts** is the next page in the sidebar. **Balance Sheet** follows Alerts. **Vehicles** follows Balance Sheet. **Bills** follows Vehicles. **VWH P&L** follows Bills. Profit & Loss totals cash income and expenses for a period you pick. Each expense name links to that source, and each income total links to that income source. **Daily spending** and **Monthly statements** stay available from the sidebar.
+After login the landing page is **Profit & Loss**, the overview. **Alerts** is the next page in the sidebar. **Balance Sheet** follows Alerts. **Vehicles** follows Balance Sheet. **Bills** follows Vehicles. **VWH P&L** follows Bills. **JD** follows VWH P&L. Profit & Loss totals cash income and expenses for a period you pick. Each expense name links to that source, and each income total links to that income source. **Daily spending** and **Monthly statements** stay available from the sidebar.
 
 Expense sources are registered in `kirbancials/sources.py`. Citibank - 7690 reads transactions for `Citi AAdvantage card ending 7690`. Nordstrom reads statement months for `Nordstrom card ending 5488`. Any other Account in the data is still listed under its own name. See [Adding sources](#adding-sources).
 
@@ -67,6 +67,10 @@ Amount sign: positive is a charge, negative is a payment, refund, or credit. Row
 | Amount | Positive charge or negative payment/credit. |
 | Pending | `true` or `false`. |
 | Category | Category label. |
+
+### JD cards
+
+JD tracks one person's cards, a store card, and ATM withdrawals. The app reads `FINANCE_JD_CARDS_CSV` (plain CSV text) or `FINANCE_JD_CARDS_CSV_GZ` (base64 of gzip-compressed CSV; `_GZ` wins when both are set), then `/etc/secrets/jd_cards.csv`, then `sample_data/jd_cards.csv`. Columns, in order: Transaction ID, Date, Card, Kind, Merchant, Description, Amount, Pending, Category, Source. Date is `YYYY-MM-DD` in America/Phoenix. Kind is Charge, Credit, Payment, or ATM. Amount uses the Plaid sign: positive is money out for a charge or an ATM withdrawal, and negative is a credit or a payment. Net spend is charges plus ATM plus credits. Payments are not spend. A card labeled `Citi 7690` is split on the By card table into Airlines and Other. Airlines means a travel category such as `Travel:Airlines`, `Airlines`, or `Airfare`, or a merchant or description that names a common airline. Airline credits reduce that total. Do not commit the CSV. On Render, set the variable on the service **Environment** page.
 
 ### Current balances
 
@@ -410,7 +414,7 @@ A profit-and-loss CSV that cannot be read shows a warning and no figures. The wa
 - Statement-file income: set `Source Kind` to `income` and put the amount in `Income` (or in `Net Spend` if that column is the amount). That stays on the statement summary. It does not change Profit & Loss cash income.
 - A new kind with its own total rules: add one `SourceKind` entry in `kirbancials/schema.py`.
 
-Statement loading lives in `kirbancials/data.py`. Transactions and balances live in `kirbancials/activity.py`. Asset rows live in `kirbancials/assets.py`. The balance sheet lives in `kirbancials/balance_sheet.py`. Bills, property taxes, and entity fees live in `kirbancials/bills.py`. Finance alerts live in `kirbancials/alerts.py`. The VWH portfolio lives in `kirbancials/vwh.py`. Trending math lives in `kirbancials/vwh_trend.py`.
+Statement loading lives in `kirbancials/data.py`. Transactions and balances live in `kirbancials/activity.py`. Asset rows live in `kirbancials/assets.py`. The balance sheet lives in `kirbancials/balance_sheet.py`. Bills, property taxes, and entity fees live in `kirbancials/bills.py`. Finance alerts live in `kirbancials/alerts.py`. The VWH portfolio lives in `kirbancials/vwh.py`. Trending math lives in `kirbancials/vwh_trend.py`. The JD page lives in `kirbancials/jd.py`.
 
 ## Deploy on Render
 
@@ -459,5 +463,6 @@ Do not commit them. On the service **Environment** page:
 - **Alerts.** Set `FINANCE_ALERTS_CSV` to the raw CSV. The header is `id,type,title,detail,date,status`. Plain text, not gzipped. Leave it unset and the Alerts page says `No alerts`. Dismiss on the page lasts for the session. The daily sync is what sets `status` to `dismissed`.
 - **VWH P&L.** Set `FINANCE_VWH_PL_CSV` to the raw CSV. The header is `Month,Property ID,Address,Section,Account Number,Account Name,Amount,Source`. Plain text, not gzipped. Leave it unset and the page says `No VWH P&L data yet`.
 - **VWH property tax.** Set `FINANCE_VWH_TAX_CSV` to the raw CSV. The header is `Pay Year,Property ID,Address,Parcel,Spring Tax,Fall Tax,Annual Tax,Spring Status,Fall Status`. Plain text, not gzipped. Leave it unset and Trending still shows the run rate, and says property tax data isn't loaded yet.
+- **JD.** Set `FINANCE_JD_CARDS_CSV` to the raw CSV, or `FINANCE_JD_CARDS_CSV_GZ` to base64 of gzip CSV. The header is `Transaction ID,Date,Card,Kind,Merchant,Description,Amount,Pending,Category,Source`. Leave both unset and the page uses the fake sample.
 
 Until those are set, the deployed app shows the fake samples and a banner. If the transaction sample file is missing as well, Daily spending says `No transaction data yet`. VWH P&L says `No VWH P&L data yet` until `FINANCE_VWH_PL_CSV` is set.
