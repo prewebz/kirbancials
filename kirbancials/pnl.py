@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from datetime import date
 
 import altair as alt
+
+from kirbancials.clock import phoenix_today
 import pandas as pd
 import streamlit as st
 
@@ -65,7 +67,7 @@ def render_profit_and_loss() -> None:
     if sample:
         st.warning("Showing bundled sample data. These are fake round numbers, not your accounts.")
 
-    today = date.today()
+    today = phoenix_today()
     period = _period_selector(today)
     deposits, income_error = _load_income()
     if income_error:
@@ -126,7 +128,7 @@ def render_source_detail() -> None:
     if sample:
         st.warning("Showing bundled sample data. These are fake round numbers, not your accounts.")
 
-    today = date.today()
+    today = phoenix_today()
     period = _period_selector(today)
     deposits, income_error = _load_income()
     if income_error:
@@ -200,7 +202,7 @@ def _period_selector(today: date | None = None) -> Period:
     if st.query_params.get("period") != selected:
         st.query_params["period"] = selected
         st.session_state["pnl_period_seen"] = selected
-    period = resolve_period(selected, today or date.today())
+    period = resolve_period(selected, today or phoenix_today())
     st.caption(format_period(period))
     return period
 

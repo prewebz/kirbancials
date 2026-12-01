@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import date
 
 import pandas as pd
+
+from kirbancials.clock import phoenix_today
 import streamlit as st
 
 from kirbancials.activity import (
@@ -161,7 +163,7 @@ def build_balance_sheet(
 
 def render_balance_sheet() -> None:
     """Draw the balance sheet. Login has already run in the entrypoint."""
-    today = date.today()
+    today = phoenix_today()
     asset_load = resolve_assets()
     balances, balance_error, balance_sample = _load_balance_rows()
     deposits, income_error, income_configured = _load_deposits()

@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-PHOENIX = ZoneInfo("America/Phoenix")
+from kirbancials.clock import PHOENIX, phoenix_now
+
 REFRESHED_AT_KEY = "data_refreshed_at"
-
-
-def phoenix_now() -> datetime:
-    return datetime.now(PHOENIX)
 
 
 def format_last_refreshed(stamp: datetime) -> str:

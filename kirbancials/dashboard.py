@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import date
 
 import pandas as pd
+
+from kirbancials.clock import phoenix_today
 import streamlit as st
 
 from kirbancials.activity import (
@@ -155,7 +157,7 @@ def _render_daily(transactions, balances, txn_error, bal_error) -> None:
             st.info("No transaction data yet.")
         return
 
-    today = date.today()
+    today = phoenix_today()
     st.subheader("Month-to-date spend")
     st.caption(
         f"{today:%B %Y}. Charges only. Payments and credits are excluded. Pending charges are included."
@@ -330,7 +332,8 @@ def _display_table(frame: pd.DataFrame) -> pd.DataFrame:
 
 def _balance_table(frame: pd.DataFrame) -> pd.DataFrame:
     display = frame.copy()
-    display[BAL_AS_OF] = pd.to_datetime(display[BAL_AS_OF], utc=True, errors="coerce")
+    stamps = pd.to_datetime(display[BAL_AS_OF], utc=True, errors="coerce")
+    display[BAL_AS_OF] = stamps.dt.tz_convert("America/Phoenix").dt.tz_localize(None)
     display = display.rename(columns={BAL_ACCOUNT: "Account"})
     return _clean_text(display)
 

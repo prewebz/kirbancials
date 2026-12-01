@@ -34,6 +34,8 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 import pandas as pd
+
+from kirbancials.clock import phoenix_today
 import streamlit as st
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
@@ -569,7 +571,7 @@ def workbook_bytes(
 
 def render_bills() -> None:
     """Draw the three tabs. Login has already run in the entrypoint."""
-    today = date.today()
+    today = phoenix_today()
     bills_load = resolve_bills()
     tax_load = resolve_property_taxes()
     fee_load = resolve_entity_fees()
