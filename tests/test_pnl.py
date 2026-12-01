@@ -740,6 +740,141 @@ _expense_rows(
         self.assertLess(page.index("_expense_rows(shown, period)"), page.index("**Total expenses**"))
 
 
+class CategoryAmountOrderTests(unittest.TestCase):
+    """Fake category amounts. $1,500 must rank above $900, and totals stay last."""
+
+    def test_amount_order_is_numeric_and_totals_stay_at_the_bottom(self) -> None:
+        from kirbancials.formatting import format_money
+        from kirbancials.pnl import _order_by_amount
+
+        frame = pd.DataFrame(
+            {
+                "Category": [
+                    "Sample small",
+                    "Total",
+                    "Sample big",
+                    "Subtotal",
+                    "Sample tie",
+                    "Sample credit",
+                ],
+                "This month": [900.0, 5000.0, 1500.0, 40.0, 900.0, -80.0],
+                "Forecast": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            }
+        )
+        ordered = _order_by_amount(frame, "This month", "Category")
+        self.assertEqual(
+            ordered["Category"].tolist(),
+            ["Sample big", "Sample small", "Sample tie", "Sample credit", "Total", "Subtotal"],
+        )
+        self.assertEqual(ordered["This month"].tolist(), [1500.0, 900.0, 900.0, -80.0, 5000.0, 40.0])
+        self.assertTrue(pd.api.types.is_numeric_dtype(ordered["This month"]))
+        as_text = [format_money(amount) for amount in (1500, 900)]
+        self.assertEqual(sorted(as_text, reverse=True)[0], "$900.00")
+        self.assertNotEqual(sorted(as_text, reverse=True)[0], "$1,500.00")
+
+    def test_table_and_chart_follow_amount_and_pin_totals(self) -> None:
+        import json
+
+        script = """
+import pandas as pd
+
+from kirbancials.pnl import _render_category_amounts
+
+_render_category_amounts(
+    pd.DataFrame(
+        {
+            "Category": ["Sample small", "Total", "Sample big", "Subtotal", "Sample tie", "Sample credit"],
+            "This month": [10.0, 1.0, 20.0, 2.0, 10.0, 3.0],
+            "Forecast": [900.0, 5000.0, 1500.0, 40.0, 900.0, -80.0],
+            "Last month": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            "3-month average": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        }
+    )
+)
+"""
+        app = AppTest.from_string(script, default_timeout=30).run()
+        self.assertEqual(list(app.exception), [])
+        detail = app.dataframe[0].value
+        pinned = app.dataframe[1].value
+        self.assertEqual(
+            detail["Category"].tolist(),
+            ["Sample big", "Sample small", "Sample tie", "Sample credit"],
+        )
+        self.assertEqual(detail["Forecast"].tolist(), [1500.0, 900.0, 900.0, -80.0])
+        self.assertTrue(pd.api.types.is_numeric_dtype(detail["Forecast"]))
+        self.assertNotIn("Total", detail["Category"].tolist())
+        self.assertNotIn("Subtotal", detail["Category"].tolist())
+        self.assertEqual(pinned["Category"].tolist(), ["Total", "Subtotal"])
+        self.assertEqual(pinned["Forecast"].tolist(), [5000.0, 40.0])
+        spec = json.loads(app.get("vega_lite_chart")[0].proto.spec)
+        self.assertEqual(
+            spec["encoding"]["y"]["sort"],
+            ["Sample big", "Sample small", "Sample tie", "Sample credit"],
+        )
+        self.assertEqual(spec["encoding"]["y"]["field"], "Category")
+        self.assertEqual(spec["encoding"]["x"]["field"], "Forecast")
+
+    def test_page_lists_categories_by_forecast_not_by_spend_or_increase(self) -> None:
+        import json
+
+        from kirbancials.formatting import format_money
+
+        script = """
+from kirbancials.forecast import CategoryTrend, ExpenseForecast
+from kirbancials.pnl import _category_trends
+
+# Utilities has the biggest increase and a small month-to-date amount.
+# Coffee spent more this month than Utilities, but its forecast is smaller.
+# Groceries is the largest forecast and has to come out first.
+_category_trends(
+    ExpenseForecast(
+        total=0,
+        one_time=0,
+        recurring_posted=0,
+        bills_still_to_come=0,
+        everyday_to_date=0,
+        everyday_pace=0,
+        days_elapsed=1,
+        days_remaining=1,
+        last_month_actual=None,
+        one_time_charges=(),
+        recurring_charges=(),
+        expected_bills=(),
+        categories=(
+            CategoryTrend("Travel", 80, 90, 10, 10, 80, True, ()),
+            CategoryTrend("Groceries", 1500, 1500, 1400, 1400, 100, False, ()),
+            CategoryTrend("Coffee", 400, 420, 400, 400, 20, False, ()),
+            CategoryTrend("Utilities", 10, 800, 10, 10, 790, True, ()),
+        ),
+    )
+)
+"""
+        app = AppTest.from_string(script, default_timeout=30).run()
+        self.assertEqual(list(app.exception), [])
+        detail = app.dataframe[0].value
+        self.assertEqual(
+            detail["Category"].tolist(),
+            ["Groceries", "Utilities", "Coffee", "Travel"],
+        )
+        self.assertEqual(detail["Forecast"].tolist(), [1500.0, 800.0, 420.0, 90.0])
+        self.assertEqual(detail["This month"].tolist(), [1500.0, 10.0, 400.0, 80.0])
+        self.assertEqual(len(list(app.dataframe)), 1)
+        spec = json.loads(app.get("vega_lite_chart")[0].proto.spec)
+        self.assertEqual(
+            spec["encoding"]["y"]["sort"],
+            ["Groceries", "Utilities", "Coffee", "Travel"],
+        )
+        self.assertEqual(spec["encoding"]["x"]["field"], "Forecast")
+        labels = [item.label for item in app.expander]
+        self.assertEqual(
+            [label.split(" · ", 1)[0] for label in labels],
+            ["Groceries", "Utilities", "Coffee", "Travel"],
+        )
+        self.assertIn(format_money(1500), labels[0])
+        self.assertIn("Up", labels[1])
+        self.assertNotIn("Up", labels[0])
+
+
 class PriorMonthLabelTests(unittest.TestCase):
     def test_header_shows_a_gray_last_month_line_and_hides_it_without_data(self) -> None:
         from kirbancials.formatting import format_money

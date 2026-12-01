@@ -393,8 +393,22 @@ def _category_trends(
                 transactions=transactions_shown,
             )
         )
-    trends.sort(key=lambda item: (-item.increase, item.category.casefold()))
-    return tuple(trends)
+    return _sort_trends_by_amount(trends)
+
+
+def _sort_trends_by_amount(trends: list[CategoryTrend]) -> tuple[CategoryTrend, ...]:
+    """Highest forecast first. Equal forecasts keep their current order.
+
+    The forecast is the category amount for the month. It is never below
+    month-to-date spend, so a bill that has not posted yet still ranks by
+    what the month is expected to cost. A net credit sorts last. Totals are
+    not part of this list.
+    """
+    if not trends:
+        return ()
+    frame = pd.DataFrame({"amount": [item.forecast for item in trends]})
+    ordered = frame.sort_values("amount", ascending=False, kind="mergesort")
+    return tuple(trends[int(index)] for index in ordered.index)
 
 
 def _category_for_bill(bill: FlaggedCharge, charges: list[_Charge], month_start: date) -> str:
