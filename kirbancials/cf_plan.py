@@ -642,8 +642,8 @@ def render_cf_planning() -> None:
     _render_summary(window, include_lbsf=include_lbsf, pay_in_full=pay_in_full)
     _render_months(window, load.meta, include_lbsf=include_lbsf, pay_in_full=pay_in_full, today=today)
     _render_chart(window, include_lbsf=include_lbsf, pay_in_full=pay_in_full, today=today)
-    _render_due(load.due_items)
     _render_cards(load.cards)
+    _render_due(load.due_items)
     _render_actuals(load.actuals)
     st.caption(f"Source: {load.source_label}.")
 
@@ -965,7 +965,7 @@ def _render_chart(
 
 
 def _render_due(items: pd.DataFrame) -> None:
-    st.subheader("Due items")
+    st.subheader("Other Expenses Due")
     st.caption(DUE_NOTE)
     view = due_items_view(items)
     if view.empty:
