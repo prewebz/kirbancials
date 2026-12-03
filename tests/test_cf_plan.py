@@ -485,13 +485,17 @@ with patch("kirbancials.clock.phoenix_today", return_value=date(2026, 12, 15)):
         self.assertEqual(app.metric[2].value, format_money(summary.peak_drain))
         self.assertEqual(len(app.dataframe[0].value), 12)
         self.assertEqual(app.dataframe[0].value.iloc[0]["Month"], "2026-12 · this month")
-        descriptions = app.dataframe[1].value["Description"].tolist()
-        self.assertIn("Garden wedding payment (sample)", descriptions)
-        self.assertIn("Sample club dues", descriptions)
-        cards = app.dataframe[2].value
+        self.assertEqual(
+            [node.value for node in app.subheader],
+            ["Monthly plan", "Running total", "Cards due", "Other Expenses Due", "Plan vs actual"],
+        )
+        cards = app.dataframe[1].value
         self.assertEqual(cards.iloc[0]["Card"], "Sample card ending 1111")
         self.assertIn(NOT_ON_FILE, cards["Statement"].tolist())
         self.assertEqual(cards.iloc[-1]["Card"], "Total")
+        descriptions = app.dataframe[2].value["Description"].tolist()
+        self.assertIn("Garden wedding payment (sample)", descriptions)
+        self.assertIn("Sample club dues", descriptions)
         self.assertIn("2026-11", app.dataframe[3].value["Month"].tolist())
         captions = "\n".join(node.value for node in app.caption)
         self.assertIn(DUE_NOTE, captions)
