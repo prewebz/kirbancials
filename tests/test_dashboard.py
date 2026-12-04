@@ -243,6 +243,34 @@ wc,2026-11-04,nexus_wc_loan,Also left out,80
             "Nexus Academy - Working capital loan repayment",
         )
 
+    def test_nexus_cover_is_left_out_until_a_payment_posts_this_month(self) -> None:
+        stale = _deposits(
+            """Transaction ID,Date,Source,Description,Amount
+ffb,2026-09-10,nexus_ffb_loan,Sample cover,9000
+"""
+        )
+        skipped = expected_income_next_month(stale, date(2026, 12, 3))
+        self.assertAlmostEqual(skipped.total, 0)
+
+        paid = _deposits(
+            """Transaction ID,Date,Source,Description,Amount
+ffb,2026-12-02,nexus_ffb_loan,Sample cover,9000
+"""
+        )
+        counted = expected_income_next_month(paid, date(2026, 12, 3))
+        self.assertAlmostEqual(counted.total, 9000)
+
+    def test_lbsf_and_vwh_rents_use_the_last_monthly_amount(self) -> None:
+        deposits = _deposits(
+            """Transaction ID,Date,Source,Description,Amount
+lbsf-i,2026-11-17,LBSF Interest,Sample interest,200
+lbsf-p,2026-11-17,LBSF Principal (LTCG),Sample principal,800
+vwh,2026-11-30,vwh_kline,Sample rents,50
+"""
+        )
+        expected = expected_income_next_month(deposits, date(2026, 12, 3))
+        self.assertAlmostEqual(expected.total, 1050)
+
     def test_missing_payments_are_zero(self) -> None:
         expected = expected_income_next_month(pd.DataFrame(), TODAY, SOURCES)
         self.assertEqual(expected.total, 0)

@@ -54,6 +54,9 @@ class IncomeRegistryTests(unittest.TestCase):
                 ("nexus_ffb_loan", "Nexus Academy - FFB loan cover", "Monthly"),
                 ("nexus_distributions", "Nexus Academy - Profit distributions", "Irregular"),
                 ("nexus_wc_loan", "Nexus Academy - Working capital loan repayment", "Irregular"),
+                ("vwh_kline", "VWH rents", "Monthly"),
+                ("LBSF Interest", "LBSF Interest", "Monthly"),
+                ("LBSF Principal (LTCG)", "LBSF Principal (LTCG)", "Monthly"),
             ],
         )
         chipotle = income_source_by_id("chipotle_nnn")
@@ -86,6 +89,16 @@ class IncomeRegistryTests(unittest.TestCase):
         self.assertEqual(distributions.frequency, "Irregular")
         self.assertEqual(working_capital.name, "Nexus Academy - Working capital loan repayment")
         self.assertEqual(working_capital.frequency, "Irregular")
+        self.assertTrue(ffb.expect_only_if_paid_this_month)
+        vwh = income_source_by_id("vwh_kline")
+        lbsf_i = income_source_by_id("LBSF Interest")
+        lbsf_p = income_source_by_id("LBSF Principal (LTCG)")
+        self.assertIsNotNone(vwh)
+        self.assertIsNotNone(lbsf_i)
+        self.assertIsNotNone(lbsf_p)
+        self.assertEqual(vwh.name, "VWH rents")
+        self.assertEqual(lbsf_i.frequency, "Monthly")
+        self.assertEqual(lbsf_p.frequency, "Monthly")
         self.assertIsNone(income_source_by_id("nexus_academy"))
         self.assertIsNone(income_source_by_id("side_gig"))
         shown = {
@@ -155,9 +168,9 @@ class MissingIncomeEnvTests(unittest.TestCase):
         lines = income_lines(frame, period)
         self.assertEqual(
             [line.source_id for line in lines],
-            ["chipotle_nnn", "waterleaf_pem", "mf3distro", "nexus_ffb_loan", "nexus_distributions", "nexus_wc_loan"],
+            ["chipotle_nnn", "waterleaf_pem", "mf3distro", "nexus_ffb_loan", "nexus_distributions", "nexus_wc_loan", "vwh_kline", "LBSF Interest", "LBSF Principal (LTCG)"],
         )
-        self.assertEqual([line.total for line in lines], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        self.assertEqual([line.total for line in lines], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
         self.assertEqual(total_income(frame, period), 0)
         self.assertEqual(total_income(), 0)
         self.assertEqual(income_for_source("chipotle_nnn"), 0)
@@ -213,6 +226,9 @@ class IncomePeriodTests(unittest.TestCase):
                 "nexus_ffb_loan",
                 "nexus_distributions",
                 "nexus_wc_loan",
+                "vwh_kline",
+                "LBSF Interest",
+                "LBSF Principal (LTCG)",
                 "side_gig",
             ],
         )

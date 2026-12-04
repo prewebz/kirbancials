@@ -145,6 +145,10 @@ def expected_income_next_month(
             continue
         last_date, amount = last
         if kind == "monthly":
+            if source.expect_only_if_paid_this_month and (
+                last_date.year != today.year or last_date.month != today.month
+            ):
+                continue
             total += amount
         elif kind == "quarterly" and _in_month(add_months(last_date, 3), window):
             total += amount

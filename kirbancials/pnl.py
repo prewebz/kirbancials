@@ -19,6 +19,7 @@ from kirbancials.discretionary import (
     discretionary_history_frame,
     discretionary_line_amount,
     discretionary_previous_month,
+    is_duplicate_scheduled_loan,
 )
 from kirbancials.forecast import ExpenseForecast, month_end_forecast
 from kirbancials.formatting import format_money, format_signed_money, show_money_table
@@ -240,8 +241,8 @@ def _render_summary(
             pieces.append(f"Other card charges {format_money(forecast.other_card_spend)}")
         st.caption(" · ".join(pieces))
         st.caption(
-            "Forecast of discretionary spending. Card charges are paced. "
-            "Statement cards count for the full month."
+            "Forecast includes card spend and loan interest. Card charges are paced. "
+            "Statement cards and loan interest count for the full month."
         )
         st.caption(FINANCING_NOTE)
         _forecast_expander(forecast)
@@ -453,6 +454,8 @@ def _discretionary_rows(
 ) -> list[tuple[ExpenseLine, float]]:
     rows: list[tuple[ExpenseLine, float]] = []
     for line in lines:
+        if is_duplicate_scheduled_loan(line, lines):
+            continue
         amount = discretionary_line_amount(line, transactions, period)
         if amount is None:
             continue
