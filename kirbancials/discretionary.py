@@ -1,8 +1,8 @@
 """What the profit and loss page treats as discretionary spending.
 
-Debt service stays off this page. Adjust the sets below to put a financing
-line back, or to take another one off. Credit-card payments and transfers
-are excluded here too.
+Estimated loan interest and scheduled interest appear as their own lines.
+Credit-card payments and transfers are excluded. is_financing_expense still
+marks financing rows so they can be labeled separately from card spend.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ DISCRETIONARY_EXCLUDED_CATEGORY_PHRASES = (
     "transfer in",
     "transfer out",
 )
-FINANCING_NOTE = "Excludes loans and LOC interest (see Bills)"
+FINANCING_NOTE = "Loan and LOC interest are shown on their own lines"
 # A category is trending up when its forecast is at least this much above the prior 3-month average.
 CATEGORY_UP_RATIO = 1.20
 
@@ -54,6 +54,17 @@ def is_financing_expense(line: ExpenseLine) -> bool:
     if line.data_type in DISCRETIONARY_EXCLUDED_DATA_TYPES:
         return True
     return line.source_id in DISCRETIONARY_EXCLUDED_SOURCE_IDS
+
+
+def is_duplicate_scheduled_loan(line: ExpenseLine, lines: list[ExpenseLine]) -> bool:
+    """True when a schedule row repeats a loan that already has an estimated line.
+
+    The 805 LOC and Morpho have both a current-balance estimate and a schedule
+    snapshot whose Interest is 0. Show only the estimate.
+    """
+    if line.data_type != "schedule":
+        return False
+    return any(other.data_type == "loan" and other.name == line.name for other in lines)
 
 
 def is_discretionary_text(category: object, merchant: object = "", description: object = "") -> bool:
@@ -128,9 +139,13 @@ def discretionary_line_amount(
     transactions: pd.DataFrame | None,
     period: Period,
 ) -> float | None:
-    """Amount to show for one expense row. None hides a financing line."""
+    """Amount to show for one expense row.
+
+    Financing lines (estimated loan interest and scheduled interest) are
+    included as their own rows so card spend stays visible beside them.
+    """
     if is_financing_expense(line):
-        return None
+        return line.total
     if line.data_type == "statements":
         return line.total
     if line.data_type != "transactions":
@@ -155,6 +170,8 @@ def discretionary_total(
     )
     total = 0.0
     for line in lines:
+        if is_duplicate_scheduled_loan(line, lines):
+            continue
         amount = discretionary_line_amount(line, transactions, period)
         if amount is None:
             continue

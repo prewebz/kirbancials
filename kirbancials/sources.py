@@ -39,6 +39,9 @@ class IncomeSource:
     id: str
     name: str
     frequency: str
+    # When True, expected next-month income uses this source only if a payment
+    # has already posted in the current calendar month.
+    expect_only_if_paid_this_month: bool = False
 
 
 EXPENSE_SOURCES: tuple[ExpenseSource, ...] = (
@@ -185,6 +188,7 @@ INCOME_SOURCES: tuple[IncomeSource, ...] = (
         id="nexus_ffb_loan",
         name="Nexus Academy - FFB loan cover",
         frequency="Monthly",
+        expect_only_if_paid_this_month=True,
     ),
     IncomeSource(
         id="nexus_distributions",
@@ -195,6 +199,21 @@ INCOME_SOURCES: tuple[IncomeSource, ...] = (
         id="nexus_wc_loan",
         name="Nexus Academy - Working capital loan repayment",
         frequency="Irregular",
+    ),
+    IncomeSource(
+        id="vwh_kline",
+        name="VWH rents",
+        frequency="Monthly",
+    ),
+    IncomeSource(
+        id="LBSF Interest",
+        name="LBSF Interest",
+        frequency="Monthly",
+    ),
+    IncomeSource(
+        id="LBSF Principal (LTCG)",
+        name="LBSF Principal (LTCG)",
+        frequency="Monthly",
     ),
 )
 
