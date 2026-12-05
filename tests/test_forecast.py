@@ -376,9 +376,80 @@ class DiscretionaryScopeTests(unittest.TestCase):
         self.assertGreaterEqual(travel.forecast, travel.month_to_date)
         self.assertTrue(travel.trending)
         self.assertEqual(forecast.categories[0].category, "Travel")
+        self.assertGreater(travel.month_to_date, groceries.month_to_date)
         self.assertGreater(travel.increase, groceries.increase)
         self.assertEqual(travel.transactions[0].merchant, "Sample Air")
         self.assertGreaterEqual(forecast.total, forecast.month_to_date)
+
+    def test_categories_follow_the_forecast_when_the_increase_disagrees(self) -> None:
+        """A large flat category stays above a smaller spike. Amounts are fake."""
+        groceries_card = CARD
+        travel_card = "Sample card ending 1111"
+        rows = []
+        for month in (8, 9, 10):
+            rows.append(
+                _row(
+                    date(2026, month, 4),
+                    200,
+                    "Sample Market",
+                    category="Groceries",
+                    transaction_id=f"g-{month}",
+                    account=groceries_card,
+                )
+            )
+            rows.append(
+                _row(
+                    date(2026, month, 4),
+                    10,
+                    "Sample Air",
+                    category="Travel",
+                    transaction_id=f"t-{month}",
+                    account=travel_card,
+                )
+            )
+        rows.append(
+            _row(
+                date(2026, 11, 4),
+                200,
+                "Sample Market",
+                category="Groceries",
+                transaction_id="g-11",
+                account=groceries_card,
+            )
+        )
+        rows.append(
+            _row(
+                date(2026, 11, 4),
+                80,
+                "Sample Air",
+                category="Travel",
+                transaction_id="t-11",
+                account=travel_card,
+            )
+        )
+        forecast = month_end_forecast(_frame(rows), date(2026, 11, 10))
+        by_name = {item.category: item for item in forecast.categories}
+        groceries = by_name["Groceries"]
+        travel = by_name["Travel"]
+        self.assertGreater(groceries.forecast, travel.forecast)
+        self.assertGreater(groceries.month_to_date, travel.month_to_date)
+        self.assertGreater(travel.increase, groceries.increase)
+        names = [item.category for item in forecast.categories]
+        self.assertLess(names.index("Groceries"), names.index("Travel"))
+        forecasts = [item.forecast for item in forecast.categories]
+        self.assertEqual(forecasts, sorted(forecasts, reverse=True))
+
+    def test_equal_category_amounts_keep_the_order_they_arrived_in(self) -> None:
+        rows = [
+            _row(date(2026, 11, 4), 50, "Sample Shop", category="Shopping", transaction_id="shop"),
+            _row(date(2026, 11, 4), 50, "Sample Market", category="Groceries", transaction_id="market"),
+        ]
+        forecast = month_end_forecast(_frame(rows), date(2026, 11, 10))
+        self.assertEqual(
+            [item.category for item in forecast.categories],
+            ["Shopping", "Groceries"],
+        )
+        self.assertEqual(forecast.categories[0].forecast, forecast.categories[1].forecast)
 
 
 class ForecastDisplayTests(unittest.TestCase):

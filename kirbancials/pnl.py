@@ -20,7 +20,7 @@ from kirbancials.discretionary import (
     discretionary_line_amount,
     discretionary_previous_month,
 )
-from kirbancials.forecast import ExpenseForecast, month_end_forecast
+from kirbancials.forecast import CategoryTrend, ExpenseForecast, month_end_forecast
 from kirbancials.formatting import format_money, format_signed_money, show_money_table
 from kirbancials.income import (
     IncomeLine,
@@ -460,23 +460,135 @@ def _discretionary_rows(
     return rows
 
 
+_CATEGORY_LABEL = "Category"
+_CATEGORY_AMOUNT = "Forecast"
+_CATEGORY_MONEY = ("This month", _CATEGORY_AMOUNT, "Last month", "3-month average")
+# Exact labels only. A category such as a store name that contains "total" stays in the list.
+_PINNED_AMOUNT_LABELS = frozenset({"total", "subtotal", "grand total"})
+
+
+def _pinned_amount_label(value: object) -> bool:
+    return str(value).strip().casefold() in _PINNED_AMOUNT_LABELS
+
+
+def _order_by_amount(frame: pd.DataFrame, amount: str, label: str) -> pd.DataFrame:
+    """Highest amount first. Total and subtotal rows stay at the bottom.
+
+    Equal amounts keep their current order. The amount column stays numeric,
+    so $1,500 sorts above $900.
+    """
+    if frame.empty or amount not in frame.columns or label not in frame.columns:
+        return frame
+    pinned = frame[label].map(_pinned_amount_label)
+    body = frame.loc[~pinned].sort_values(amount, ascending=False, kind="mergesort")
+    tail = frame.loc[pinned]
+    return pd.concat([body, tail], ignore_index=True)
+
+
+def _category_amount_frame(categories: Sequence[CategoryTrend]) -> pd.DataFrame:
+    """One row per category. The forecast is the amount the list and the chart use."""
+    frame = pd.DataFrame(
+        {
+            _CATEGORY_LABEL: [trend.category for trend in categories],
+            "This month": [float(trend.month_to_date) for trend in categories],
+            "Forecast": [float(trend.forecast) for trend in categories],
+            "Last month": [float(trend.last_month) for trend in categories],
+            "3-month average": [float(trend.trailing_average) for trend in categories],
+        }
+    )
+    return _order_by_amount(frame, _CATEGORY_AMOUNT, _CATEGORY_LABEL)
+
+
+def _category_amount_parts(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Detail rows, then any total or subtotal rows."""
+    ordered = _order_by_amount(frame, _CATEGORY_AMOUNT, _CATEGORY_LABEL)
+    if ordered.empty or _CATEGORY_LABEL not in ordered.columns:
+        return ordered, ordered.iloc[0:0]
+    pinned = ordered[_CATEGORY_LABEL].map(_pinned_amount_label)
+    return (
+        ordered.loc[~pinned].reset_index(drop=True),
+        ordered.loc[pinned].reset_index(drop=True),
+    )
+
+
+def _category_amount_chart(frame: pd.DataFrame) -> alt.Chart | None:
+    """Bars follow the forecast, highest first.
+
+    Altair sorts nominal axes on its own, so the category order is set on
+    the axis. Total and subtotal rows are not bars.
+    """
+    if frame.empty or _CATEGORY_LABEL not in frame.columns or _CATEGORY_AMOUNT not in frame.columns:
+        return None
+    shown = frame.loc[~frame[_CATEGORY_LABEL].map(_pinned_amount_label)]
+    if shown.empty:
+        return None
+    order = shown[_CATEGORY_LABEL].astype(str).tolist()
+    tooltip = [
+        alt.Tooltip(f"{_CATEGORY_LABEL}:N", title="Category"),
+        alt.Tooltip(f"{_CATEGORY_AMOUNT}:Q", title="Forecast", format="$,.2f"),
+    ]
+    for field, title in (
+        ("This month", "This month"),
+        ("Last month", "Last month"),
+        ("3-month average", "3-month average"),
+    ):
+        if field in shown.columns:
+            tooltip.append(alt.Tooltip(f"{field}:Q", title=title, format="$,.2f"))
+    return (
+        alt.Chart(shown)
+        .mark_bar(color="#c62828")
+        .encode(
+            x=alt.X(f"{_CATEGORY_AMOUNT}:Q", title=None, axis=alt.Axis(format="$,.0f")),
+            y=alt.Y(
+                f"{_CATEGORY_LABEL}:N",
+                sort=order,
+                title=None,
+                axis=alt.Axis(labelLimit=220),
+            ),
+            tooltip=tooltip,
+        )
+        .properties(height=max(140, 32 * len(order)))
+    )
+
+
+def _render_category_amounts(frame: pd.DataFrame) -> None:
+    """Category table and bar chart. Totals stay under the table, not in the chart."""
+    body, tail = _category_amount_parts(frame)
+    chart = _category_amount_chart(body)
+    if chart is not None:
+        st.altair_chart(chart, width="stretch")
+    if not body.empty:
+        show_money_table(body, list(_CATEGORY_MONEY))
+    if not tail.empty:
+        show_money_table(tail, list(_CATEGORY_MONEY))
+
+
 def _category_trends(forecast: ExpenseForecast | None) -> None:
     st.markdown("**Categories**")
     st.caption(
         "This month, the forecast, last month, and the prior 3-month average. "
+        "Largest forecast is first. "
         "Up means the forecast is at least 20% above that average."
     )
     if forecast is None or not forecast.categories:
         st.caption("No discretionary spending in this month.")
         return
-    for trend in forecast.categories:
+    frame = _category_amount_frame(forecast.categories)
+    _render_category_amounts(frame)
+    by_name = {trend.category: trend for trend in forecast.categories}
+    for label in frame[_CATEGORY_LABEL].tolist():
+        if _pinned_amount_label(label):
+            continue
+        trend = by_name.get(str(label))
+        if trend is None:
+            continue
         marker = " · Up" if trend.trending else ""
-        label = (
+        expander_label = (
             f"{trend.category}{marker}"
             f" · {format_money(trend.month_to_date)} now"
             f" · {format_money(trend.forecast)} forecast"
         )
-        with st.expander(label):
+        with st.expander(expander_label):
             st.caption(
                 f"Last month {format_money(trend.last_month)}"
                 f" · 3-month average {format_money(trend.trailing_average)}"
