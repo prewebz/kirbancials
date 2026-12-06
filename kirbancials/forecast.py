@@ -34,6 +34,7 @@ from kirbancials.discretionary import (
     discretionary_line_amount,
     discretionary_previous_month,
     is_discretionary_transaction,
+    is_duplicate_scheduled_loan,
     is_financing_expense,
 )
 from kirbancials.periods import Period
@@ -259,8 +260,10 @@ def _line_totals(
     card = 0.0
     other = 0.0
     for line in lines:
+        if is_duplicate_scheduled_loan(line, lines):
+            continue
         amount = discretionary_line_amount(line, transactions, period)
-        if amount is None or is_financing_expense(line):
+        if amount is None:
             continue
         if line.data_type == "transactions":
             card += amount

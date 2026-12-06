@@ -247,13 +247,11 @@ class TotalExpenseForecastTests(unittest.TestCase):
             ]
         )
         forecast = month_end_forecast(transactions, as_of, monthly, balances)
+        full_month_interest = estimated_interest(10000, 7.49, 30)
+        month_to_date_interest = estimated_interest(10000, 7.49, 10)
         self.assertGreaterEqual(forecast.total, forecast.month_to_date)
-        self.assertEqual(forecast.other_expenses, 80)
-        self.assertNotAlmostEqual(
-            forecast.other_expenses,
-            estimated_interest(10000, 7.49, 30) + 80,
-        )
-        self.assertEqual(forecast.month_to_date, 100)
+        self.assertAlmostEqual(forecast.other_expenses, full_month_interest + 80)
+        self.assertAlmostEqual(forecast.month_to_date, 100 + month_to_date_interest)
 
     def test_a_negative_pace_does_not_pull_the_forecast_below_month_to_date(self) -> None:
         from kirbancials.periods import Period
@@ -318,7 +316,7 @@ class TotalExpenseForecastTests(unittest.TestCase):
 
 
 class DiscretionaryScopeTests(unittest.TestCase):
-    def test_financing_transfers_and_loan_payments_stay_out(self) -> None:
+    def test_card_transfers_stay_out_and_loan_interest_is_included(self) -> None:
         from kirbancials.discretionary import (
             DISCRETIONARY_EXCLUDED_DATA_TYPES,
             DISCRETIONARY_EXCLUDED_SOURCE_IDS,
@@ -344,6 +342,47 @@ class DiscretionaryScopeTests(unittest.TestCase):
         ]
         period = Period("mtd", "Month to date", date(2026, 11, 1), date(2026, 11, 10))
         self.assertEqual(discretionary_total(_frame(rows), pd.DataFrame(), period), 15)
+
+        balances = pd.DataFrame(
+            {
+                "Account": ["Wells Fargo Auto Loan ending 7635"],
+                "As Of": ["2026-11-10"],
+                "Current Balance": [36500],
+            }
+        )
+        # 36500 * 7.49 / 100 / 365 * 10 days = 74.90. Card spend 15 stays visible.
+        self.assertAlmostEqual(
+            discretionary_total(_frame(rows), pd.DataFrame(), period, balances),
+            15 + 74.90,
+        )
+
+        from kirbancials.discretionary import is_duplicate_scheduled_loan
+        from kirbancials.spend import ExpenseLine
+
+        estimated = ExpenseLine(
+            "morpho_loan",
+            "Morpho - Loan (4.5%, BTC-backed)",
+            "loan",
+            20,
+            None,
+            0,
+            20,
+            0,
+            None,
+        )
+        snapshot = ExpenseLine(
+            "schedule:morpho_loan",
+            "Morpho - Loan (4.5%, BTC-backed)",
+            "schedule",
+            0,
+            None,
+            0,
+            0,
+            0,
+            None,
+        )
+        self.assertTrue(is_duplicate_scheduled_loan(snapshot, [estimated, snapshot]))
+        self.assertFalse(is_duplicate_scheduled_loan(estimated, [estimated, snapshot]))
 
     def test_travel_is_flagged_when_it_jumps_above_the_three_month_average(self) -> None:
         rows = []
@@ -492,8 +531,8 @@ _render_summary(0, 180, -180, period, date(2026, 10, 1), 100, forecast)
         self.assertIn(format_money(50), breakdown)
         self.assertIn(f"{format_money(5)}/day", breakdown)
         self.assertIn("Statement cards", breakdown)
-        self.assertTrue(any(text.startswith("Forecast of discretionary spending") for text in captions))
-        self.assertIn("Excludes loans and LOC interest (see Bills)", captions)
+        self.assertTrue(any(text.startswith("Forecast includes card spend and loan interest") for text in captions))
+        self.assertIn("Loan and LOC interest are shown on their own lines", captions)
         rendered = "\n".join(node.value for node in app.markdown)
         self.assertIn("Sample Appliance", rendered)
         self.assertIn("Sample Power", rendered)
