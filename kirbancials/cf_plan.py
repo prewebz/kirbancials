@@ -8,9 +8,12 @@ The file is several CSV tables. Each one starts with a marker row
 ``CF_PLAN_TABLE,<name>``. Required tables are ``months`` and ``meta``.
 ``due_items``, ``cards``, and ``actuals`` may be absent or empty.
 
-The page displays the columns the file already has. It does not rebuild
-income, card cash, or interest from bank transactions. Switching "Include
-LBSF note" or the card scenario only changes which of those columns is shown.
+The monthly table shows the file's income, expense, net, and cumulative
+columns. It does not show a BS drain column. ``bs_drain_*`` stays in the
+file for Peak balance-sheet drain and the chart shading. The page does not
+rebuild income, card cash, or interest from bank transactions. Switching
+"Include LBSF note" or the card scenario only changes which of those
+columns is shown.
 
 The gzip text should stay under 60 KB of base64. Do not commit a live file.
 
@@ -169,7 +172,6 @@ MONTH_MONEY = (
     "Card payment",
     "Net",
     "Cumulative",
-    "BS drain",
 )
 ACTUAL_MONEY = (
     "Actual income",
@@ -373,7 +375,6 @@ def monthly_view(
             "Card payment": _numeric(window[cards]),
             "Net": _numeric(window[f"net_{suffix}"]),
             "Cumulative": _numeric(window[f"cumulative_{suffix}"]),
-            "BS drain": _numeric(window[f"bs_drain_{suffix}"]),
         }
     )
 

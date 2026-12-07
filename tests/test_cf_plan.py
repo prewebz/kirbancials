@@ -431,6 +431,12 @@ class WindowTests(unittest.TestCase):
         self.assertIn(WITH_NOTE, blob)
         self.assertIn(WITHOUT_NOTE, blob)
         self.assertIn("2026-12 · this month", blob)
+        layers = spec.get("layer", [])
+        marks = [layer.get("mark") for layer in layers]
+        types = [mark.get("type") if isinstance(mark, dict) else mark for mark in marks]
+        colors = [mark.get("color") for mark in marks if isinstance(mark, dict)]
+        self.assertIn("area", types)
+        self.assertIn("#ef9a9a", colors)
         self.assertIsNone(cumulative_chart(self.year.iloc[0:0], include_lbsf=True, pay_in_full=True))
 
     def test_this_month_marker_uses_the_clock_argument(self) -> None:
@@ -438,6 +444,33 @@ class WindowTests(unittest.TestCase):
         plain = monthly_view(self.year, include_lbsf=True, pay_in_full=True, today=date(2024, 1, 1))
         self.assertEqual(marked.iloc[0]["Month"], "2026-12 · this month")
         self.assertEqual(plain.iloc[0]["Month"], "2026-12")
+
+    def test_monthly_table_omits_bs_drain_and_keeps_the_file_column(self) -> None:
+        shown = monthly_view(self.year, include_lbsf=True, pay_in_full=True)
+        self.assertEqual(
+            list(shown.columns),
+            [
+                "Month",
+                "Expected income",
+                "Recurring / other",
+                "One-off",
+                "Card payment",
+                "Net",
+                "Cumulative",
+            ],
+        )
+        empty = monthly_view(self.year.iloc[0:0], include_lbsf=True, pay_in_full=True)
+        self.assertEqual(list(empty.columns), list(shown.columns))
+        for column in (
+            "bs_drain_full",
+            "bs_drain_min",
+            "bs_drain_full_excl_lbsf",
+            "bs_drain_min_excl_lbsf",
+        ):
+            self.assertIn(column, REQUIRED_MONTH_COLUMNS)
+            self.assertIn(column, self.year.columns)
+        summary = summarize_window(self.year, include_lbsf=True, pay_in_full=True)
+        self.assertAlmostEqual(summary.peak_drain, float(self.year["bs_drain_full"].max()))
 
 
 class ClockTests(unittest.TestCase):
@@ -483,8 +516,21 @@ with patch("kirbancials.clock.phoenix_today", return_value=date(2026, 12, 15)):
         self.assertEqual(app.metric[0].delta, f"Net excl. LBSF: {format_money(summary.net_excl_lbsf)}")
         self.assertEqual(app.metric[1].value, str(summary.short_months))
         self.assertEqual(app.metric[2].value, format_money(summary.peak_drain))
-        self.assertEqual(len(app.dataframe[0].value), 12)
-        self.assertEqual(app.dataframe[0].value.iloc[0]["Month"], "2026-12 · this month")
+        shown = app.dataframe[0].value
+        self.assertEqual(len(shown), 12)
+        self.assertEqual(shown.iloc[0]["Month"], "2026-12 · this month")
+        self.assertEqual(
+            list(shown.columns),
+            [
+                "Month",
+                "Expected income",
+                "Recurring / other",
+                "One-off",
+                "Card payment",
+                "Net",
+                "Cumulative",
+            ],
+        )
         self.assertEqual(
             [node.value for node in app.subheader],
             ["Monthly plan", "Running total", "Cards due", "Other Expenses Due", "Plan vs actual"],
