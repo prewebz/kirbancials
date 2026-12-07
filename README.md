@@ -332,9 +332,11 @@ The header row is exactly:
 
 A CSV that cannot be read shows a warning and no rows. The warning does not include cells from the file.
 
-The title line is `Alerts` with a count of the open alerts still visible in this session, and a one-line legend on that same line: Past due (red), Due within 7 days (amber), Watch (blue), and Info (gray). Under that is `As of` today's date. Groups follow in that same order. A group with no open rows is left out. Each group has a small uppercase header and a count. A row has a colored left border and a light tint of that color, an icon, the title, the detail on the right, and a small Dismiss link.
+The title line is `Alerts` with a count of the open alerts still visible in this session, and a one-line legend on that same line: Past due (red), Due within 7 days (amber), Watch (blue), and Info (gray). Under that is `As of` today's date. Groups follow in that same order. A group with no open rows is left out. Each group has a small uppercase header and a count. A row has a colored left border and a light tint of that color, an icon, the title, the detail on the right, and a small Complete link.
 
-Dismiss hides that alert until the browser session ends. It does not change the CSV. The line under the date says permanent dismissal happens in the daily sync.
+Complete hides that alert for good. Three things keep it hidden: the session, a browser cookie of short hashes (same browser, survives refresh, Render restarts and the free-tier sleep, because nothing is stored on the server), and one log line per click (`ALERT_COMPLETED id=<id> at=<UTC time>`). The box daily sync reads those lines back from the Render logs and writes the alert as `dismissed` in the CSV, so it also stays hidden on other browsers and after the daily sync rewrites `FINANCE_ALERTS_CSV`.
+
+Bill alerts (`past_due`, `due_soon`) are recurring: the id is the bill plus its due date, and `due-soon-` and `past-due-` for the same bill and due date count as one alert. Completing one hides that due date only; the next due date is a new id and shows again. `watch` and `info` alerts are one-time and stay hidden. The line under the date says this.
 
 The sidebar Alerts link shows a red count of those same open alerts when the count is greater than zero.
 

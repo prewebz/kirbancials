@@ -5,7 +5,9 @@ Fixtures are fake titles and round dates. They are not account exports.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
+import io
 import os
 import unittest
 from datetime import date
@@ -17,7 +19,11 @@ from kirbancials.alerts import (
     ALERT_HEADER,
     ALERT_LEGEND,
     ALERTS_ENV,
-    DISMISS_NOTE,
+    COMPLETE_LABEL,
+    COMPLETE_NOTE,
+    COOKIE_MAX_ITEMS,
+    COOKIE_NAME,
+    LOG_PREFIX,
     DUE_SOON,
     INFO,
     NO_ALERTS,
@@ -26,6 +32,13 @@ from kirbancials.alerts import (
     WATCH,
     AlertRecord,
     alerts_nav_label,
+    completion_key,
+    cookie_value,
+    completion_log_line,
+    id_hash,
+    is_completed,
+    is_recurring,
+    parse_cookie_hashes,
     dismiss_key,
     grouped_alerts,
     parse_alerts,
@@ -162,6 +175,45 @@ class ParseTests(unittest.TestCase):
         )
 
 
+class CompleteTests(unittest.TestCase):
+    def test_bill_alert_keeps_one_key_from_due_soon_to_past_due(self) -> None:
+        soon = "due-soon-sample-card-2026-12-12"
+        past = "past-due-sample-card-2026-12-12"
+        self.assertEqual(completion_key(soon), "sample-card-2026-12-12")
+        self.assertEqual(completion_key(soon), completion_key(past))
+        hidden = {completion_key(soon)}
+        self.assertTrue(is_completed(soon, hidden))
+        self.assertTrue(is_completed(past, hidden))
+        # The next statement has a new due date, so it is a new alert again.
+        self.assertFalse(is_completed("due-soon-sample-card-2027-01-12", hidden))
+        # A hash from the browser cookie works the same way.
+        self.assertTrue(is_completed(past, {id_hash(completion_key(past))}))
+        # One-time ids are used as they are.
+        self.assertEqual(completion_key("nexus-cover-october-2026"), "nexus-cover-october-2026")
+
+    def test_one_time_and_recurring_kinds(self) -> None:
+        kinds = {row.kind: is_recurring(row) for row in _loaded()}
+        self.assertEqual(kinds, {PAST_DUE: True, DUE_SOON: True, WATCH: False, INFO: False})
+
+    def test_cookie_text_is_short_hashes_capped_and_safe(self) -> None:
+        self.assertEqual(parse_cookie_hashes(None), ())
+        good = id_hash("sample-a")
+        self.assertEqual(parse_cookie_hashes(f"{good}, nothex ,{good},<script>,0123456789"), (good, "0123456789"))
+        keys = [f"sample-{index}" for index in range(COOKIE_MAX_ITEMS + 25)]
+        text = cookie_value((good,), keys)
+        parts = text.split(",")
+        self.assertEqual(len(parts), COOKIE_MAX_ITEMS)
+        self.assertEqual(parts[-1], id_hash(keys[-1]))
+        self.assertLess(len(text), 4000)
+        self.assertNotIn("sample", text)
+
+    def test_log_line_has_the_id_and_no_amounts(self) -> None:
+        from datetime import datetime, timezone
+
+        line = completion_log_line("nexus-cover-october-2026", datetime(2026, 12, 7, 17, 0, tzinfo=timezone.utc))
+        self.assertEqual(line, f"{LOG_PREFIX} id=nexus-cover-october-2026 at=2026-12-07T17:00:00Z")
+
+
 class RenderTests(unittest.TestCase):
     def setUp(self) -> None:
         self._env = os.environ.copy()
@@ -175,7 +227,7 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(list(app.exception), [])
         captions = [node.value for node in app.caption]
         self.assertTrue(any(line.startswith("As of ") for line in captions))
-        self.assertIn(DISMISS_NOTE, captions)
+        self.assertIn(COMPLETE_NOTE, captions)
         self.assertNotIn(NO_ALERTS, [node.value for node in app.info])
         html = "\n".join(node.value for node in app.html)
         self.assertIn("Past due", html)
@@ -194,7 +246,7 @@ class RenderTests(unittest.TestCase):
         self.assertIn("due Nov 2", titles)
         self.assertIn(":material/error:", titles)
         self.assertNotIn("Sample paid already", titles)
-        self.assertEqual(len([button for button in app.button if button.label == "Dismiss"]), 6)
+        self.assertEqual(len([button for button in app.button if button.label == COMPLETE_LABEL]), 6)
         self.assertNotIn(HIDDEN, html)
         self.assertNotIn(HIDDEN, "\n".join(titles))
 
@@ -203,7 +255,7 @@ class RenderTests(unittest.TestCase):
         titles = [node.value for node in app.markdown]
         self.assertNotIn("Sample rent", titles)
         self.assertIn("Sample tax installment", titles)
-        self.assertEqual(len([button for button in app.button if button.label == "Dismiss"]), 5)
+        self.assertEqual(len([button for button in app.button if button.label == COMPLETE_LABEL]), 5)
         html = "\n".join(node.value for node in app.html)
         self.assertIn(
             '<span class="alert-group-name">Past due</span><span class="alert-group-count">1</span>',
@@ -214,8 +266,44 @@ class RenderTests(unittest.TestCase):
             app.button(key=dismiss_key(record.alert_id)).click().run()
         self.assertEqual(list(app.exception), [])
         self.assertIn(NO_ALERTS, [node.value for node in app.info])
-        self.assertNotIn(DISMISS_NOTE, [node.value for node in app.caption])
+        self.assertNotIn(COMPLETE_NOTE, [node.value for node in app.caption])
         self.assertEqual(list(app.button), [])
+
+    def test_complete_logs_sets_cookie_and_survives_a_restart(self) -> None:
+        key = dismiss_key("watch")
+        app = AppTest.from_string(_page(FAKE), default_timeout=30).run()
+        self.assertEqual([n for n in app.html if COOKIE_NAME in n.value], [])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            app.button(key=key).click().run()
+        self.assertEqual(list(app.exception), [])
+        self.assertIn(f"{LOG_PREFIX} id=watch at=", out.getvalue())
+        self.assertNotIn("Sample rate watch", [n.value for n in app.markdown])
+        scripts = [n.value for n in app.html if COOKIE_NAME in n.value]
+        self.assertEqual(len(scripts), 1)
+        self.assertIn(id_hash("watch"), scripts[0])
+        self.assertIn("Max-Age", scripts[0])
+        self.assertNotIn("Sample rate watch", scripts[0])
+
+        # New session after a restart or idle sleep: only the cookie remains.
+        reload_page = _page(FAKE).replace(
+            "render_alerts()",
+            f"import kirbancials.alerts as a\n_orig = a.read_cookie_hashes\na.read_cookie_hashes = lambda: ({id_hash('watch')!r},)\ntry:\n    render_alerts()\nfinally:\n    a.read_cookie_hashes = _orig",
+        )
+        fresh = AppTest.from_string(reload_page, default_timeout=30).run()
+        self.assertEqual(list(fresh.exception), [])
+        titles = [n.value for n in fresh.markdown]
+        self.assertNotIn("Sample rate watch", titles)
+        self.assertIn("Sample rent", titles)
+        self.assertEqual(len([b for b in fresh.button if b.label == COMPLETE_LABEL]), 5)
+
+    def test_completing_the_last_alert_still_writes_the_cookie(self) -> None:
+        one = f"{ALERT_HEADER}\nw1,{WATCH},Sample only,later,2026-12-01,open\n"
+        app = AppTest.from_string(_page(one), default_timeout=30).run()
+        with contextlib.redirect_stdout(io.StringIO()):
+            app.button(key=dismiss_key("w1")).click().run()
+        self.assertIn(NO_ALERTS, [n.value for n in app.info])
+        self.assertEqual(len([n for n in app.html if COOKIE_NAME in n.value]), 1)
 
     def test_missing_env_says_no_alerts(self) -> None:
         script = """
