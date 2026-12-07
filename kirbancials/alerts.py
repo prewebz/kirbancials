@@ -5,19 +5,33 @@ or blank variable leaves the page empty. A file that cannot be read shows a
 warning and no rows. The warning does not include any cell from the file.
 Real alerts stay out of git.
 
-Dismiss on the page hides that alert for the Streamlit session only. The
-daily sync is what marks an alert dismissed in the CSV for good.
+Complete on the page hides an alert and keeps it hidden. Three layers hold it:
+
+1. Streamlit session state (instant, lost on refresh).
+2. A browser cookie of short hashes (same browser, survives refresh, a Render
+   restart, and the free-tier idle sleep, because nothing is stored on the
+   server).
+3. One log line per click, ``ALERT_COMPLETED id=<alert id> at=<time>``. The box
+   daily sync reads these back from the Render logs and writes the completion
+   into FINANCE_ALERTS_CSV (status dismissed), so it also holds on other
+   browsers and after the cookie is cleared.
+
+Recurring bill alerts (past_due, due_soon) are keyed by bill and due date, so a
+completion only hides that due date. A later due date is a new id and returns.
+Watch and info alerts are one-time: the id stays hidden for good.
 """
 
 from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pandas as pd
 
@@ -41,9 +55,18 @@ ALERT_COLUMNS = ("id", "type", "title", "detail", "date", "status")
 ALERT_HEADER = ",".join(ALERT_COLUMNS)
 
 NO_ALERTS = "No alerts"
-DISMISS_NOTE = (
-    "Dismiss hides an alert for this session. Permanent dismissal happens in the daily sync."
+COMPLETE_LABEL = "Complete"
+COMPLETE_NOTE = (
+    "Complete clears an alert for good. Bill alerts come back only for the next due date."
 )
+LOG_PREFIX = "ALERT_COMPLETED"
+COOKIE_NAME = "kirbancials_alerts_done"
+COOKIE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60
+COOKIE_MAX_ITEMS = 300
+_COOKIE_OP = "alerts_cookie_op"
+_HASH_RE = re.compile(r"^[0-9a-f]{10}$")
+_BILL_PREFIXES = ("past-due-", "due-soon-")
+RECURRING_KINDS = (PAST_DUE, DUE_SOON)
 
 # (CSS color declaration for the title-line swatch, label). Same line as the title.
 ALERT_LEGEND: tuple[tuple[str, str], ...] = (
@@ -223,12 +246,12 @@ def visible_alerts(
     records: Sequence[AlertRecord],
     dismissed: Sequence[str],
 ) -> tuple[AlertRecord, ...]:
-    """Open alerts that have not been dismissed in this session. File order."""
+    """Open alerts that have not been completed. File order."""
     hidden = set(dismissed)
     return tuple(
         record
         for record in records
-        if record.status == OPEN and record.alert_id not in hidden
+        if record.status == OPEN and not is_completed(record.alert_id, hidden)
     )
 
 
@@ -264,7 +287,7 @@ def strip_alerts(
         rows = [
             record
             for record in records
-            if record.kind == kind and record.status == OPEN and record.alert_id not in hidden
+            if record.kind == kind and record.status == OPEN and not is_completed(record.alert_id, hidden)
         ]
         picked.extend(sorted(rows, key=_sort_key))
     if limit < 0:
@@ -285,25 +308,118 @@ def open_alert_count() -> int:
     return len(visible_alerts(loaded.records, session_dismissed_ids()))
 
 
-def session_dismissed_ids() -> frozenset[str]:
-    """Alert ids hidden by Dismiss until this session ends."""
+def completion_key(alert_id: str) -> str:
+    """The id a completion is stored under.
+
+    A bill is first due_soon and later past_due, with the same bill and due date.
+    Both map to one key, so completing it early keeps it hidden after the due
+    date passes. A new due date is a different key, so the next cycle returns.
+    """
+    for prefix in _BILL_PREFIXES:
+        if alert_id.startswith(prefix):
+            return alert_id[len(prefix):]
+    return alert_id
+
+
+def id_hash(key: str) -> str:
+    """Ten hex characters, short enough to keep hundreds in one cookie."""
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:10]
+
+
+def is_completed(alert_id: str, hidden: Sequence[str] | frozenset[str] | set[str]) -> bool:
+    """True when the alert's key, or its short hash, is in `hidden`."""
+    key = completion_key(alert_id)
+    return key in hidden or id_hash(key) in hidden
+
+
+def is_recurring(record: AlertRecord) -> bool:
+    """Bill alerts recur each due date. Everything else is one-time."""
+    return record.kind in RECURRING_KINDS
+
+
+def parse_cookie_hashes(raw: object) -> tuple[str, ...]:
+    """Hashes from the cookie text. Anything malformed is dropped."""
+    if not isinstance(raw, str):
+        return ()
+    seen: dict[str, None] = {}
+    for part in raw.split(","):
+        part = part.strip()
+        if _HASH_RE.fullmatch(part):
+            seen[part] = None
+    return tuple(seen)
+
+
+def read_cookie_hashes() -> tuple[str, ...]:
+    try:
+        cookies = st.context.cookies
+    except Exception:
+        return ()
+    raw = cookies.get(COOKIE_NAME) if hasattr(cookies, "get") else None
+    return parse_cookie_hashes(raw)
+
+
+def _session_keys() -> tuple[str, ...]:
     raw = st.session_state.get(DISMISSED_KEY, ())
     if not isinstance(raw, (list, tuple, set, frozenset)):
-        return frozenset()
-    return frozenset(str(item) for item in raw)
+        return ()
+    return tuple(str(item) for item in raw)
 
 
-def dismiss_alert(alert_id: str) -> None:
-    """Hide one alert for the rest of this session."""
-    current = set(session_dismissed_ids())
-    current.add(alert_id)
+def session_dismissed_ids() -> frozenset[str]:
+    """Completion keys from this session plus hashes from the browser cookie."""
+    return frozenset(_session_keys()) | frozenset(read_cookie_hashes())
+
+
+def cookie_value(cookie_hashes: Sequence[str], keys: Sequence[str]) -> str:
+    """Cookie text: old hashes first, new ones last, newest kept when over the cap."""
+    ordered: dict[str, None] = {}
+    for item in (*cookie_hashes, *(id_hash(key) for key in keys)):
+        ordered.pop(item, None)
+        ordered[item] = None
+    return ",".join(list(ordered)[-COOKIE_MAX_ITEMS:])
+
+
+def completion_log_line(alert_id: str, now: datetime | None = None) -> str:
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return f"{LOG_PREFIX} id={alert_id} at={stamp}"
+
+
+def complete_alert(alert_id: str) -> None:
+    """Hide one alert for good. The box sync reads the log line back."""
+    current = set(_session_keys())
+    current.add(completion_key(alert_id))
     st.session_state[DISMISSED_KEY] = tuple(sorted(current))
+    st.session_state[_COOKIE_OP] = True
+    print(completion_log_line(alert_id), file=sys.stdout, flush=True)
 
 
 def dismiss_key(alert_id: str) -> str:
     """Stable widget key. The id itself can contain characters keys dislike."""
     digest = hashlib.sha256(alert_id.encode("utf-8")).hexdigest()[:12]
     return f"dismiss_alert_{digest}"
+
+
+def cookie_script(value: str) -> str:
+    spec = {"name": COOKIE_NAME, "value": value, "maxAge": COOKIE_MAX_AGE_SECONDS}
+    return f"""<script>
+(function () {{
+  var spec = {json.dumps(spec)};
+  var secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = spec.name + "=" + encodeURIComponent(spec.value)
+    + "; Max-Age=" + String(spec.maxAge)
+    + "; Path=/; SameSite=Lax" + secure;
+}})();
+</script>
+"""
+
+
+def render_completion_cookie() -> None:
+    """Write the cookie after a Complete click. No visible content."""
+    if not st.session_state.get(_COOKIE_OP):
+        return
+    value = cookie_value(read_cookie_hashes(), _session_keys())
+    if value:
+        st.html(cookie_script(value), unsafe_allow_javascript=True, width="content")
 
 
 def render_alerts() -> None:
@@ -314,10 +430,11 @@ def render_alerts() -> None:
     if loaded.warning:
         st.warning(loaded.warning)
     groups = grouped_alerts(loaded.records, session_dismissed_ids())
+    render_completion_cookie()
     if not groups:
         st.info(NO_ALERTS)
         return
-    st.caption(DISMISS_NOTE)
+    st.caption(COMPLETE_NOTE)
     _styles()
     with st.container(gap=_ROW_GAP):
         for kind, label, rows in groups:
@@ -361,10 +478,10 @@ def _render_row(record: AlertRecord, *, dismiss: bool) -> None:
             st.markdown(_plain(record.detail), text_alignment="right", width="content")
         if dismiss:
             st.button(
-                "Dismiss",
+                COMPLETE_LABEL,
                 key=dismiss_key(record.alert_id),
                 type="tertiary",
-                on_click=dismiss_alert,
+                on_click=complete_alert,
                 args=(record.alert_id,),
             )
 
