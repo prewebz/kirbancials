@@ -706,16 +706,16 @@ class NavigationTests(unittest.TestCase):
     def test_jd_follows_vwh_and_login_covers_it(self) -> None:
         text = (ROOT / "app.py").read_text()
         pages = [line for line in text.splitlines() if "st.Page(" in line]
-        self.assertIn("vwh_pl.py", pages[6])
-        self.assertIn("jd.py", pages[7])
-        self.assertIn('title="JD"', pages[7])
-        self.assertIn('url_path="jd"', pages[7])
-        self.assertNotIn("default=True", pages[6])
+        self.assertIn("vwh_pl.py", pages[7])
+        self.assertIn("jd.py", pages[8])
+        self.assertIn('title="JD"', pages[8])
+        self.assertIn('url_path="jd"', pages[8])
+        self.assertNotIn("default=True", pages[7])
         sidebar = text.split("with st.sidebar:", 1)[1]
         links = [line for line in sidebar.splitlines() if "st.page_link" in line]
-        self.assertIn("vwh_pl.py", links[6])
-        self.assertIn("jd.py", links[7])
-        self.assertIn('label="JD"', links[7])
+        self.assertIn("vwh_pl.py", links[7])
+        self.assertIn("jd.py", links[8])
+        self.assertIn('label="JD"', links[8])
         self.assertLess(text.index("require_login()"), text.index("navigation.run()"))
         view = (ROOT / "views" / "jd.py").read_text()
         self.assertIn('render_page_title("JD")', view)
