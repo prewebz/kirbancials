@@ -2,7 +2,7 @@
 
 Personal finance dashboard for credit card statement summaries and other expenses. It is a [Streamlit](https://streamlit.io/) app meant to run as a free Python web service on [Render](https://render.com/).
 
-After login the landing page is **Profit & Loss**, the overview. **Alerts** is the next page in the sidebar. **Balance Sheet** follows Alerts. **Vehicles** follows Balance Sheet. **Bills** follows Vehicles. **CF Planning** follows Bills. **CF2** follows CF Planning. **VWH P&L** follows CF2. **JD** follows VWH P&L. Profit & Loss totals cash income and expenses for a period you pick. Each expense name links to that source, and each income total links to that income source. **Daily spending** and **Monthly statements** stay available from the sidebar.
+After login the landing page is **Profit & Loss**, the overview. **Alerts** is the next page in the sidebar. **Balance Sheet** follows Alerts. **Vehicles** follows Balance Sheet. **Bills** follows Vehicles. **CF Planning** follows Bills. **CF Concept (2)** follows CF Planning. **VWH P&L** follows CF Concept (2). **JD** follows VWH P&L. Profit & Loss totals cash income and expenses for a period you pick. Each expense name links to that source, and each income total links to that income source. **Daily spending** and **Monthly statements** stay available from the sidebar.
 
 Expense sources are registered in `kirbancials/sources.py`. Citibank - 7690 reads transactions for `Citi AAdvantage card ending 7690`. Nordstrom reads statement months for `Nordstrom card ending 5488`. Any other Account in the data is still listed under its own name. See [Adding sources](#adding-sources).
 
@@ -101,9 +101,9 @@ Include LBSF note is on by default. Those columns keep the earmarked receipt and
 
 `CF_SAMPLE_TODAY=YYYY-MM-DD` is read only when the bundled sample is the source. It pins the this-month marker for a test or a screenshot. Every other source uses the America/Phoenix clock.
 
-### CF2
+### CF Concept (2)
 
-CF2 is the sidebar page after CF Planning. It is a month-over-month burn view: personal versus business, and fixed versus variable versus one-offs. Core burn is fixed plus variable. One-offs stay out of that total. Logging in once covers it.
+CF Concept (2) is the sidebar page after CF Planning. The address stays `/cf2`. It is a month-over-month burn view: personal versus business, and fixed versus variable versus one-offs. Core burn is fixed plus variable. One-offs stay out of that total. Logging in once covers it.
 
 The app reads the first source that exists:
 
@@ -464,7 +464,7 @@ A profit-and-loss CSV that cannot be read shows a warning and no figures. The wa
 - Statement-file income: set `Source Kind` to `income` and put the amount in `Income` (or in `Net Spend` if that column is the amount). That stays on the statement summary. It does not change Profit & Loss cash income.
 - A new kind with its own total rules: add one `SourceKind` entry in `kirbancials/schema.py`.
 
-Statement loading lives in `kirbancials/data.py`. Transactions and balances live in `kirbancials/activity.py`. Asset rows live in `kirbancials/assets.py`. The balance sheet lives in `kirbancials/balance_sheet.py`. Bills, property taxes, and entity fees live in `kirbancials/bills.py`. Finance alerts live in `kirbancials/alerts.py`. The VWH portfolio lives in `kirbancials/vwh.py`. Trending math lives in `kirbancials/vwh_trend.py`. The JD page lives in `kirbancials/jd.py`. The CF Planning page lives in `kirbancials/cf_plan.py`. The CF2 burn page lives in `kirbancials/cf2.py`.
+Statement loading lives in `kirbancials/data.py`. Transactions and balances live in `kirbancials/activity.py`. Asset rows live in `kirbancials/assets.py`. The balance sheet lives in `kirbancials/balance_sheet.py`. Bills, property taxes, and entity fees live in `kirbancials/bills.py`. Finance alerts live in `kirbancials/alerts.py`. The VWH portfolio lives in `kirbancials/vwh.py`. Trending math lives in `kirbancials/vwh_trend.py`. The JD page lives in `kirbancials/jd.py`. The CF Planning page lives in `kirbancials/cf_plan.py`. The CF Concept (2) page lives in `kirbancials/cf2.py`.
 
 ## Deploy on Render
 
@@ -515,6 +515,6 @@ Do not commit them. On the service **Environment** page:
 - **VWH property tax.** Set `FINANCE_VWH_TAX_CSV` to the raw CSV. The header is `Pay Year,Property ID,Address,Parcel,Spring Tax,Fall Tax,Annual Tax,Spring Status,Fall Status`. Plain text, not gzipped. Leave it unset and Trending still shows the run rate, and says property tax data isn't loaded yet.
 - **JD.** Set `FINANCE_JD_CARDS_CSV` to the raw CSV, or `FINANCE_JD_CARDS_CSV_GZ` to base64 of gzip CSV. The header is `Transaction ID,Date,Card,Kind,Merchant,Description,Amount,Pending,Category,Source`. Leave both unset and the page uses the fake sample.
 - **CF Planning.** Set `FINANCE_CF_PLAN_CSV_GZ` to base64 of gzip text, or `FINANCE_CF_PLAN_CSV` to the raw text. The file is marker tables (`CF_PLAN_TABLE,<name>`), not one header. Leave both unset and the page uses the fake sample.
-- **CF2.** Set `FINANCE_CF2_CSV_GZ` to base64 of gzip text, or `FINANCE_CF2_CSV` to the raw text. The file is marker tables (`CF2_TABLE,<name>`), not one header. Leave both unset and the page uses the synthetic sample.
+- **CF Concept (2).** Set `FINANCE_CF2_CSV_GZ` to base64 of gzip text, or `FINANCE_CF2_CSV` to the raw text. The file is marker tables (`CF2_TABLE,<name>`), not one header. Leave both unset and the page uses the synthetic sample.
 
 Until those are set, the deployed app shows the fake samples and a banner. If the transaction sample file is missing as well, Daily spending says `No transaction data yet`. VWH P&L says `No VWH P&L data yet` until `FINANCE_VWH_PL_CSV` is set.

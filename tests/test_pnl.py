@@ -543,7 +543,7 @@ PAGE_TITLES = {
     "vehicles.py": "Vehicles",
     "bills.py": "Bills",
     "cf_planning.py": "CF Planning",
-    "cf2.py": "CF2",
+    "cf2.py": "CF Concept (2)",
     "vwh_pl.py": "VWH P&L",
     "jd.py": "JD",
     "source_detail.py": "Source detail",

@@ -585,7 +585,7 @@ class NavigationTests(unittest.TestCase):
         pages = [line for line in text.splitlines() if "st.Page(" in line]
         self.assertIn("cf_planning.py", pages[5])
         self.assertIn("cf2.py", pages[6])
-        self.assertIn('title="CF2"', pages[6])
+        self.assertIn('title="CF Concept (2)"', pages[6])
         self.assertIn('url_path="cf2"', pages[6])
         self.assertNotIn("default=True", pages[6])
         self.assertIn("vwh_pl.py", pages[7])
@@ -593,10 +593,10 @@ class NavigationTests(unittest.TestCase):
         links = [line for line in sidebar.splitlines() if "st.page_link" in line]
         self.assertIn("cf_planning.py", links[5])
         self.assertIn("cf2.py", links[6])
-        self.assertIn('label="CF2"', links[6])
+        self.assertIn('label="CF Concept (2)"', links[6])
         self.assertLess(text.index("require_login()"), text.index("navigation.run()"))
         view = (ROOT / "views" / "cf2.py").read_text(encoding="utf-8")
-        self.assertIn('render_page_title("CF2")', view)
+        self.assertIn('render_page_title("CF Concept (2)")', view)
         self.assertIn("render_cf2", view)
         self.assertNotIn("require_login", view)
         self.assertNotIn("APP_PASSWORD", view)
