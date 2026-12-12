@@ -544,6 +544,7 @@ PAGE_TITLES = {
     "bills.py": "Bills",
     "cf_planning.py": "CF Planning",
     "cf2.py": "CF Analysis",
+    "recurring.py": "Recurring",
     "vwh_pl.py": "VWH P&L",
     "jd.py": "JD",
     "source_detail.py": "Source detail",
