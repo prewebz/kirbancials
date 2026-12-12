@@ -14,7 +14,9 @@ such as "5000 Property Management Expenses", because different accounts can
 share a name.
 
 Trending sits below the portfolio table. Property tax bills come from
-FINANCE_VWH_TAX_CSV. The run rate math lives in kirbancials/vwh_trend.py.
+FINANCE_VWH_TAX_CSV. The run rate and outlier-month notes live in
+kirbancials/vwh_trend.py. Notes are computed from the loaded rows when
+the page renders.
 """
 
 from __future__ import annotations
@@ -557,6 +559,7 @@ def _render_property_trending(rows: pd.DataFrame, tax, property_id: str) -> None
     st.caption("This section uses the latest months in the file.")
     _render_tax_section(tax, property_id)
     _render_run_rate_section(rows, tax, property_id)
+    _render_outlier_notes(rows, property_id)
 
 
 def _choose_tax_year(tax) -> str | None:
@@ -645,6 +648,27 @@ def _render_trend_chart(rows: pd.DataFrame) -> None:
         return
     st.altair_chart(chart, use_container_width=True)
     st.caption("Income, expense, and net by month. Expense matches the rest of this page.")
+    _render_outlier_notes(rows, property_id)
+
+
+def _render_outlier_notes(rows: pd.DataFrame, property_id: str | None) -> None:
+    """Months that stand out, with the reason beside the month."""
+    st.markdown("**Outlier Month Notes**")
+    notes = _trend().outlier_month_notes(rows, property_id)
+    if not notes:
+        st.caption("No unusual months in this range.")
+        return
+    st.caption("What pushed expenses up or income down, versus a typical month.")
+    with st.container(border=True):
+        for note in notes:
+            label, detail = st.columns([1, 4], vertical_alignment="top")
+            label.markdown(f"**{_markdown_plain(note.label)}**")
+            detail.markdown(_markdown_plain(note.text))
+
+
+def _markdown_plain(text: str) -> str:
+    """Keep an address from turning markdown italics or bold on."""
+    return text.replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_")
 
 
 def _tax_frame(table, property_id: str | None) -> pd.DataFrame:
