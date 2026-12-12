@@ -341,8 +341,9 @@ class VwhNavigationTests(unittest.TestCase):
         self.assertIn("cf_planning.py", pages[5])
         self.assertIn("CF Planning", pages[5])
         self.assertIn("cf2.py", pages[6])
-        self.assertIn("vwh_pl.py", pages[7])
-        self.assertIn("VWH P&L", pages[7])
+        self.assertIn("recurring.py", pages[7])
+        self.assertIn("vwh_pl.py", pages[8])
+        self.assertIn("VWH P&L", pages[8])
         sidebar = text.split("with st.sidebar:", 1)[1]
         links = [line for line in sidebar.splitlines() if "st.page_link" in line]
         self.assertIn("profit_and_loss.py", links[0])
@@ -353,8 +354,9 @@ class VwhNavigationTests(unittest.TestCase):
         self.assertIn("cf_planning.py", links[5])
         self.assertIn("CF Planning", links[5])
         self.assertIn("cf2.py", links[6])
-        self.assertIn("vwh_pl.py", links[7])
-        self.assertIn("VWH P&L", links[7])
+        self.assertIn("recurring.py", links[7])
+        self.assertIn("vwh_pl.py", links[8])
+        self.assertIn("VWH P&L", links[8])
         self.assertLess(text.index("require_login()"), text.index("navigation.run()"))
         view = (ROOT / "views" / "vwh_pl.py").read_text()
         self.assertIn('render_page_title("VWH P&L")', view)

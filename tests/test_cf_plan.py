@@ -706,14 +706,16 @@ class NavigationTests(unittest.TestCase):
         self.assertIn('url_path="cf-planning"', pages[5])
         self.assertNotIn("default=True", pages[5])
         self.assertIn("cf2.py", pages[6])
-        self.assertIn("vwh_pl.py", pages[7])
+        self.assertIn("recurring.py", pages[7])
+        self.assertIn("vwh_pl.py", pages[8])
         sidebar = text.split("with st.sidebar:", 1)[1]
         links = [line for line in sidebar.splitlines() if "st.page_link" in line]
         self.assertIn("bills.py", links[4])
         self.assertIn("cf_planning.py", links[5])
         self.assertIn('label="CF Planning"', links[5])
         self.assertIn("cf2.py", links[6])
-        self.assertIn("vwh_pl.py", links[7])
+        self.assertIn("recurring.py", links[7])
+        self.assertIn("vwh_pl.py", links[8])
         self.assertLess(text.index("require_login()"), text.index("navigation.run()"))
         view = (ROOT / "views" / "cf_planning.py").read_text(encoding="utf-8")
         self.assertIn('render_page_title("CF Planning")', view)

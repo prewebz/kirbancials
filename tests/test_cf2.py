@@ -597,7 +597,8 @@ class NavigationTests(unittest.TestCase):
         self.assertIn('title="CF Analysis"', pages[6])
         self.assertIn('url_path="cf2"', pages[6])
         self.assertNotIn("default=True", pages[6])
-        self.assertIn("vwh_pl.py", pages[7])
+        self.assertIn("recurring.py", pages[7])
+        self.assertIn("vwh_pl.py", pages[8])
         sidebar = text.split("with st.sidebar:", 1)[1]
         links = [line for line in sidebar.splitlines() if "st.page_link" in line]
         self.assertIn("cf_planning.py", links[5])
