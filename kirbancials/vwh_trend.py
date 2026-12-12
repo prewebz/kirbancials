@@ -1,4 +1,4 @@
-"""VWH trending: property tax bills and a yearly run rate.
+"""VWH trending: property tax bills, a yearly run rate, and outlier months.
 
 FINANCE_VWH_TAX_CSV is plain CSV text, not gzipped, same as
 FINANCE_VWH_PL_CSV. One row is one pay year and one house. Indianapolis
@@ -15,6 +15,11 @@ Property tax is that house's annual bill for the latest pay year. When the
 house has no bill, it is the sum of BANK-TAX over those same months.
 Insurance is BANK-INS in the latest of those months, times 12. BANK-TAX-PY
 and BANK-TAX-PEN are left out. A negative Kline income amount reduces income.
+
+Outlier month notes read the same profit-and-loss rows at render time.
+A typical month is the median of core operating months, the months with no
+property-tax, prior-year tax, or penalty line, so an installment does not
+set the baseline. Nothing is written back to the file.
 """
 
 from __future__ import annotations
@@ -30,7 +35,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import pandas as pd
 
 from kirbancials.data import FinanceDataError
-from kirbancials.formatting import MISSING
+from kirbancials.formatting import MISSING, format_money
 from kirbancials.vwh import SECTION_EXPENSE, SECTION_INCOME, available_months, format_month, parse_month
 
 TAX_ENV = "FINANCE_VWH_TAX_CSV"
@@ -57,6 +62,10 @@ _KLINE = "kline p&l"
 _BANK_TAX = "BANK-TAX"
 _BANK_INS = "BANK-INS"
 _MAX_MONTHS = 12
+_MIN_CORE_MONTHS = 3
+_REPAIR_RATIO = Decimal("1.4")
+_INCOME_RATIO = Decimal("0.85")
+_MAX_NAMED = 4
 _YEAR = re.compile(r"\d{4}")
 _DECIMAL = re.compile(r"[+-]?\d+(?:\.\d+)?")
 
@@ -112,6 +121,15 @@ class RunRate:
     tax_configured: bool
     lines: tuple[RunRateLine, ...]
     total: RunRateLine
+
+
+@dataclass(frozen=True)
+class OutlierNote:
+    """One month whose expenses or income stand out, with a plain-English why."""
+
+    month: str
+    label: str
+    text: str
 
 
 def tax_skipped_message(count: int) -> str:
@@ -424,6 +442,52 @@ def trend_properties(rows: pd.DataFrame) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
+def outlier_month_notes(rows: pd.DataFrame, property_id: str | None = None) -> tuple[OutlierNote, ...]:
+    """Why a displayed month ran hot on expenses or light on income.
+
+    Notes are newest first. A month is included when it has a property-tax
+    installment, a material prior-year tax or penalty, repairs above 1.4× the
+    typical month, income below 85% of the typical month, or more properties
+    missing rent than usual. Several reasons become one note.
+
+    The typical month is the median of core operating months: months with no
+    property-tax, prior-year, or penalty dollars. Fewer than three of those
+    and the median uses every displayed month. `property_id` limits the note
+    to one house, matching the monthly chart. Amounts come from `rows`.
+    """
+    if rows.empty or "Month" not in rows.columns or "Cents" not in rows.columns:
+        return ()
+    months = list(reversed(available_months(rows)))
+    if not months:
+        return ()
+    chosen = property_id.strip() if property_id and property_id.strip() else None
+    records = [
+        record
+        for record in _records(rows)
+        if chosen is None or str(record["Property ID"]) == chosen
+    ]
+    buckets = {month: _MonthBucket() for month in months}
+    spans: dict[str, list[str]] = {}
+    addresses: dict[str, tuple[str, str]] = {}
+    for record in records:
+        month = str(record["Month"])
+        bucket = buckets.get(month)
+        if bucket is None:
+            continue
+        _add_fact(bucket, record, spans, addresses)
+    labels = _property_labels({pid: pair[1] for pid, pair in addresses.items()})
+    span_bounds = {pid: (min(found), max(found)) for pid, found in spans.items() if found}
+    baseline_months = _baseline_months(months, buckets)
+    active = _active_properties(baseline_months, buckets, span_bounds)
+    baseline = _baseline(baseline_months, buckets, active, span_bounds)
+    notes: list[OutlierNote] = []
+    for month in reversed(months):
+        text = _month_note(buckets[month], month, baseline, active, span_bounds, labels)
+        if text:
+            notes.append(OutlierNote(month=month, label=format_month(month), text=text))
+    return tuple(notes)
+
+
 def _parse_tax_row(raw: Mapping[str, object]) -> dict[str, object] | None:
     year = _pay_year(_text(raw.get("Pay Year")))
     property_id = _text(raw.get("Property ID"))
@@ -627,3 +691,398 @@ def _clean_address(value: object) -> str:
     if text.lower() in {"", "<na>", "nan", "none"}:
         return ""
     return text
+
+
+class _MonthBucket:
+    """Dollars for one displayed month, in cents."""
+
+    __slots__ = (
+        "income",
+        "expense",
+        "repairs",
+        "current_tax",
+        "prior_tax",
+        "penalty",
+        "rent",
+        "repairs_by_property",
+    )
+
+    def __init__(self) -> None:
+        self.income = 0
+        self.expense = 0
+        self.repairs = 0
+        self.current_tax = 0
+        self.prior_tax = 0
+        self.penalty = 0
+        self.rent: dict[str, int] = {}
+        self.repairs_by_property: dict[str, int] = {}
+
+
+@dataclass(frozen=True)
+class _Baseline:
+    repairs: int
+    income: int
+    per_door: int
+    vacancy: int
+
+
+def _add_fact(
+    bucket: _MonthBucket,
+    record: Mapping[str, object],
+    spans: dict[str, list[str]],
+    addresses: dict[str, tuple[str, str]],
+) -> None:
+    month = str(record["Month"])
+    property_id = str(record["Property ID"])
+    cents = int(record["Cents"])
+    section = str(record["Section"])
+    spans.setdefault(property_id, []).append(month)
+    address = _clean_address(record.get("Address")) or property_id
+    current = addresses.get(property_id)
+    if current is None or month >= current[0]:
+        addresses[property_id] = (month, address)
+    if section == SECTION_INCOME:
+        bucket.income += cents
+    elif section == SECTION_EXPENSE:
+        bucket.expense += cents
+    kind = _tax_kind(record)
+    if kind == "current":
+        bucket.current_tax += cents
+    elif kind == "prior":
+        bucket.prior_tax += cents
+    elif kind == "penalty":
+        bucket.penalty += cents
+    if _is_repairs(record):
+        bucket.repairs += cents
+        bucket.repairs_by_property[property_id] = bucket.repairs_by_property.get(property_id, 0) + cents
+    if _is_rent(record):
+        bucket.rent[property_id] = bucket.rent.get(property_id, 0) + cents
+
+
+def _tax_kind(record: Mapping[str, object]) -> str | None:
+    """Current installment, prior-year tax, or penalty. Account number wins ties."""
+    number = " ".join(_text(record.get("Account Number")).casefold().split())
+    name = " ".join(_text(record.get("Account Name")).casefold().split())
+    if number == "bank-tax-pen" or name.startswith("tax penalties"):
+        return "penalty"
+    if number == "bank-tax-py" or "prior year" in name and "tax" in name:
+        return "prior"
+    if number == "bank-tax" or name == "property tax" or name.startswith("property tax"):
+        return "current"
+    return None
+
+
+def _is_repairs(record: Mapping[str, object]) -> bool:
+    number = " ".join(_text(record.get("Account Number")).casefold().split())
+    name = " ".join(_text(record.get("Account Name")).casefold().split())
+    return number == "5200" or name.startswith("property repairs & maintenance")
+
+
+def _is_rent(record: Mapping[str, object]) -> bool:
+    """Rent collected, not management income. Section must be income."""
+    if str(record.get("Section")) != SECTION_INCOME:
+        return False
+    number = " ".join(_text(record.get("Account Number")).casefold().split())
+    name = " ".join(_text(record.get("Account Name")).casefold().split())
+    if number == "4300" or name == "property income":
+        return True
+    return "rent" in name
+
+
+def _has_tax(bucket: _MonthBucket) -> bool:
+    return bucket.current_tax > 0 or bucket.prior_tax > 0 or bucket.penalty > 0
+
+
+def _baseline_months(months: Sequence[str], buckets: Mapping[str, _MonthBucket]) -> tuple[str, ...]:
+    """Core operating months, or every month when fewer than three are core."""
+    core = tuple(month for month in months if not _has_tax(buckets[month]))
+    if len(core) >= _MIN_CORE_MONTHS:
+        return core
+    return tuple(months)
+
+
+def _active_properties(
+    baseline: Sequence[str],
+    buckets: Mapping[str, _MonthBucket],
+    spans: Mapping[str, tuple[str, str]],
+) -> tuple[str, ...]:
+    """Houses that collected rent in a majority of the baseline months they span."""
+    active: list[str] = []
+    for property_id, (first, last) in spans.items():
+        present = [month for month in baseline if first <= month <= last]
+        if not present:
+            continue
+        paid = sum(1 for month in present if buckets[month].rent.get(property_id, 0) > 0)
+        if paid * 2 > len(present):
+            active.append(property_id)
+    return tuple(active)
+
+
+def _expected(
+    month: str,
+    active: Sequence[str],
+    spans: Mapping[str, tuple[str, str]],
+) -> tuple[str, ...]:
+    """Active houses that had already started and had not yet ended."""
+    found = []
+    for property_id in active:
+        first, last = spans[property_id]
+        if first <= month <= last:
+            found.append(property_id)
+    return tuple(found)
+
+
+def _baseline(
+    months: Sequence[str],
+    buckets: Mapping[str, _MonthBucket],
+    active: Sequence[str],
+    spans: Mapping[str, tuple[str, str]],
+) -> _Baseline:
+    repair_values: list[int] = []
+    incomes: list[int] = []
+    per_door: list[int] = []
+    vacancies: list[int] = []
+    for month in months:
+        bucket = buckets[month]
+        repair_values.append(bucket.repairs)
+        incomes.append(bucket.income)
+        expected = _expected(month, active, spans)
+        if not expected:
+            continue
+        per_door.append(_per_door(bucket.income, len(expected)))
+        collected = sum(1 for property_id in expected if bucket.rent.get(property_id, 0) > 0)
+        vacancies.append(len(expected) - collected)
+    return _Baseline(
+        repairs=_repair_baseline(repair_values),
+        income=_median_cents(incomes),
+        per_door=_median_cents(per_door),
+        vacancy=_median_cents(vacancies),
+    )
+
+
+def _month_note(
+    bucket: _MonthBucket,
+    month: str,
+    baseline: _Baseline,
+    active: Sequence[str],
+    spans: Mapping[str, tuple[str, str]],
+    labels: Mapping[str, str],
+) -> str | None:
+    expected = _expected(month, active, spans)
+    repair_spike = _is_repair_spike(bucket.repairs, baseline.repairs)
+    income_text = _income_sentence(bucket, baseline, expected, labels)
+    parts: list[str] = []
+    if _include_tax(bucket, repair_spike, income_text is not None):
+        parts.append(_tax_sentence(bucket))
+    if repair_spike:
+        parts.append(_repair_sentence(bucket, labels))
+    if income_text:
+        parts.append(income_text)
+    if not parts:
+        return None
+    return " ".join(parts)
+
+
+def _include_tax(bucket: _MonthBucket, repair_spike: bool, income_story: bool) -> bool:
+    if bucket.current_tax > 0:
+        return True
+    other = bucket.prior_tax + bucket.penalty
+    if other <= 0:
+        return False
+    if repair_spike or income_story:
+        return True
+    return _material_tax(other, bucket.expense)
+
+
+def _material_tax(tax: int, expense: int) -> bool:
+    """Prior-year tax or penalties large enough to mention on their own."""
+    if tax <= 0:
+        return False
+    if expense <= 0:
+        return True
+    return tax * 4 >= expense
+
+
+def _tax_sentence(bucket: _MonthBucket) -> str:
+    current = bucket.current_tax
+    prior = bucket.prior_tax
+    penalty = bucket.penalty
+    expense_tax = current + prior
+    drove = bucket.expense > 0 and expense_tax * 2 >= bucket.expense
+    if current <= 0 and penalty <= 0 and prior > 0:
+        amount = format_money(_dollars(prior))
+        if drove:
+            return f"Prior-year property taxes ({amount}) drove most of the expense spike."
+        return f"Prior-year property taxes were {amount}."
+    if current <= 0 and prior <= 0 and penalty > 0:
+        amount = format_money(_dollars(penalty))
+        return f"Tax penalties ({amount}) were charged this month."
+    amount = format_money(_dollars(current + prior + penalty))
+    extra = _including(prior, penalty)
+    if drove:
+        return f"Property taxes ({amount}{extra}) drove most of the expense spike."
+    return f"Property taxes were {amount}{extra}."
+
+
+def _including(prior: int, penalty: int) -> str:
+    bits: list[str] = []
+    if prior > 0:
+        bits.append(f"{format_money(_dollars(prior))} prior-year")
+    if penalty > 0:
+        bits.append(f"{format_money(_dollars(penalty))} in penalties")
+    if not bits:
+        return ""
+    if len(bits) == 1:
+        return f", including {bits[0]}"
+    return f", including {bits[0]} and {bits[1]}"
+
+
+def _is_repair_spike(repairs: int, baseline: int) -> bool:
+    if repairs <= 0:
+        return False
+    if baseline <= 0:
+        return True
+    return repairs > _times(baseline, _REPAIR_RATIO)
+
+
+def _repair_sentence(bucket: _MonthBucket, labels: Mapping[str, str]) -> str:
+    amount = format_money(_dollars(bucket.repairs))
+    ranked = sorted(
+        (
+            (labels.get(property_id, property_id), cents)
+            for property_id, cents in bucket.repairs_by_property.items()
+            if cents > 0
+        ),
+        key=lambda item: (-item[1], item[0].casefold()),
+    )
+    leaders = ranked[:2]
+    if not leaders:
+        return f"Repairs were {amount}."
+    if len(leaders) == 1:
+        name, cents = leaders[0]
+        if cents == bucket.repairs:
+            return f"Repairs were {amount}, led by {name}."
+        return f"Repairs were {amount}, led by {name} ({format_money(_dollars(cents))})."
+    first, second = leaders
+    return (
+        f"Repairs were {amount}, led by {first[0]} ({format_money(_dollars(first[1]))})"
+        f" and {second[0]} ({format_money(_dollars(second[1]))})."
+    )
+
+
+def _income_sentence(
+    bucket: _MonthBucket,
+    baseline: _Baseline,
+    expected: Sequence[str],
+    labels: Mapping[str, str],
+) -> str | None:
+    if not expected:
+        return None
+    collected = sum(1 for property_id in expected if bucket.rent.get(property_id, 0) > 0)
+    vacancy = len(expected) - collected > baseline.vacancy
+    if vacancy:
+        missing = [
+            labels.get(property_id, property_id)
+            for property_id in expected
+            if bucket.rent.get(property_id, 0) <= 0
+        ]
+        missing.sort(key=str.casefold)
+        return _vacancy_sentence(collected, len(expected), missing)
+    if not _income_low(bucket.income, len(expected), baseline):
+        return None
+    return (
+        f"Income dipped to {format_money(_dollars(bucket.income))}, "
+        f"below the typical {format_money(_dollars(baseline.income))}."
+    )
+
+
+def _income_low(income: int, doors: int, baseline: _Baseline) -> bool:
+    """Total and per-door income both below 85% of the typical month.
+
+    Per door keeps a growing rent roll from looking like a dip in earlier months.
+    """
+    if baseline.income <= 0 or baseline.per_door <= 0:
+        return False
+    if income >= _times(baseline.income, _INCOME_RATIO):
+        return False
+    return _per_door(income, doors) < _times(baseline.per_door, _INCOME_RATIO)
+
+
+def _vacancy_sentence(collected: int, active: int, missing: Sequence[str]) -> str:
+    named = _join_names(missing)
+    if active == 1:
+        who = named or "This house"
+        return f"Income dipped — {who} collected no rent."
+    if collected == 0:
+        return (
+            f"Income dipped — none of the {active} properties collected rent"
+            f" ({named} had $0 rent)."
+        )
+    return (
+        f"Income dipped — only {collected} of {active} properties collected rent"
+        f" ({named} had $0 rent)."
+    )
+
+
+def _join_names(names: Sequence[str]) -> str:
+    shown = list(names[:_MAX_NAMED])
+    extra = len(names) - len(shown)
+    if extra == 1:
+        shown.append("1 more")
+    elif extra > 1:
+        shown.append(f"{extra} more")
+    if not shown:
+        return ""
+    if len(shown) == 1:
+        return shown[0]
+    if len(shown) == 2:
+        return f"{shown[0]} and {shown[1]}"
+    return ", ".join(shown[:-1]) + ", and " + shown[-1]
+
+
+def _property_labels(addresses: Mapping[str, str]) -> dict[str, str]:
+    counts: dict[str, int] = {}
+    for address in addresses.values():
+        counts[address] = counts.get(address, 0) + 1
+    labels: dict[str, str] = {}
+    for property_id, address in addresses.items():
+        if counts[address] > 1:
+            labels[property_id] = f"{address} ({property_id})"
+        else:
+            labels[property_id] = address or property_id
+    return labels
+
+
+def _repair_baseline(values: Sequence[int]) -> int:
+    """Median repairs. When most months are $0, use the median of months that had some."""
+    baseline = _median_cents(values)
+    if baseline > 0:
+        return baseline
+    positive = [value for value in values if value > 0]
+    if len(positive) >= _MIN_CORE_MONTHS:
+        return _median_cents(positive)
+    return baseline
+
+
+def _median_cents(values: Sequence[int]) -> int:
+    if not values:
+        return 0
+    ordered = sorted(int(value) for value in values)
+    count = len(ordered)
+    mid = count // 2
+    if count % 2 == 1:
+        return ordered[mid]
+    total = Decimal(ordered[mid - 1] + ordered[mid])
+    return int((total / Decimal(2)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _per_door(income: int, doors: int) -> int:
+    if doors <= 0:
+        return income
+    share = Decimal(income) / Decimal(doors)
+    return int(share.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _times(amount: int, ratio: Decimal) -> int:
+    scaled = Decimal(amount) * ratio
+    return int(scaled.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
