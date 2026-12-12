@@ -61,6 +61,41 @@ LAYER_ALL = "All"
 
 AVG_COLUMN = "3-mo avg"
 DELTA_COLUMN = "vs 3-mo avg"
+# Streamlit draws a metric's delta description at caption size (0.875rem) and
+# 60% opacity. The comparison line uses its own row under the figure so this
+# larger type still fits the card.
+KPI_COMPARISON_STYLE = """
+<style>
+  .st-key-cf_kpis [data-testid="stColumn"] {
+    display: flex;
+    flex-direction: column;
+  }
+  .st-key-cf_kpis [data-testid="stColumn"] > [data-testid="stVerticalBlock"],
+  .st-key-cf_kpis [data-testid="stColumn"] [data-testid="stElementContainer"] {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .st-key-cf_kpis [data-testid="stMetric"] {
+    flex: 1 1 auto;
+  }
+  .st-key-cf_kpis div:has(> [data-testid="stMetricDeltaDescription"]) {
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 0.35rem;
+  }
+  .st-key-cf_kpis [data-testid="stMetricDeltaDescription"] {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  .st-key-cf_kpis [data-testid="stMetricDeltaDescription"] [data-testid="stCaptionContainer"] {
+    font-size: 1.125rem;
+    font-weight: 500;
+    line-height: 1.35;
+    opacity: 0.92;
+  }
+</style>
+"""
 MOM_COLUMN = "MoM"
 LINE_COLUMN = "Line"
 
@@ -866,37 +901,39 @@ def _render_kpis(kpis: CoreKpis) -> None:
         return
     phrase = month_phrase(kpis.latest_month)
     trailing = ", ".join(month_phrase(month) for month in kpis.trailing_months)
-    personal, business, combined, one_offs = st.columns(4)
-    _core_metric(
-        personal,
-        "Personal core burn",
-        kpis.personal,
-        kpis.personal_delta(),
-        f"Fixed plus variable in {phrase}.",
-    )
-    _core_metric(
-        business,
-        "Business core burn",
-        kpis.business,
-        kpis.business_delta(),
-        f"Fixed plus variable in {phrase}, across entities.",
-    )
-    _core_metric(
-        combined,
-        "Combined core burn",
-        kpis.combined,
-        kpis.combined_delta(),
-        f"Personal plus business in {phrase}.",
-    )
-    one_offs.metric(
-        "One-offs",
-        format_money(kpis.one_offs),
-        delta="Kept out of core burn",
-        delta_color="off",
-        delta_arrow="off",
-        border=True,
-        help=f"One-offs in {phrase}. They are not part of core burn.",
-    )
+    st.html(KPI_COMPARISON_STYLE)
+    with st.container(key="cf_kpis"):
+        personal, business, combined, one_offs = st.columns(4)
+        _core_metric(
+            personal,
+            "Personal core burn",
+            kpis.personal,
+            kpis.personal_delta(),
+            f"Fixed plus variable in {phrase}.",
+        )
+        _core_metric(
+            business,
+            "Business core burn",
+            kpis.business,
+            kpis.business_delta(),
+            f"Fixed plus variable in {phrase}, across entities.",
+        )
+        _core_metric(
+            combined,
+            "Combined core burn",
+            kpis.combined,
+            kpis.combined_delta(),
+            f"Personal plus business in {phrase}.",
+        )
+        one_offs.metric(
+            "One-offs",
+            format_money(kpis.one_offs),
+            delta="Kept out of core burn",
+            delta_color="off",
+            delta_arrow="off",
+            border=True,
+            help=f"One-offs in {phrase}. They are not part of core burn.",
+        )
     if trailing:
         st.caption(f"Latest complete month is {phrase}. The average behind the arrows is {trailing}.")
     else:
@@ -908,7 +945,7 @@ def _core_metric(column, label: str, value: float, delta: float, help_text: str)
     kwargs: dict[str, object] = {"border": True, "help": help_text}
     if not _is_nan(delta):
         kwargs["delta"] = format_money(delta)
-        kwargs["delta_description"] = "vs 3-mo avg"
+        kwargs["delta_description"] = DELTA_COLUMN
         if abs(delta) < 0.005:
             kwargs["delta_color"] = "off"
             kwargs["delta_arrow"] = "off"

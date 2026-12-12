@@ -17,6 +17,7 @@ from kirbancials.cf2 import (
     CF2_PAGE,
     COMPLETE,
     DELTA_COLUMN,
+    KPI_COMPARISON_STYLE,
     LAYER_FIXED,
     LAYER_ONE_OFF,
     LAYER_VARIABLE,
@@ -510,11 +511,19 @@ cf2.render_cf2()
         )
         self.assertEqual(app.metric[0].value, format_money(kpis.personal))
         self.assertEqual(app.metric[0].delta, format_money(kpis.personal_delta()))
+        self.assertEqual(app.metric[0].delta_description, DELTA_COLUMN)
         self.assertEqual(app.metric[1].value, format_money(kpis.business))
         self.assertEqual(app.metric[1].delta, format_money(kpis.business_delta()))
+        self.assertEqual(app.metric[1].delta_description, DELTA_COLUMN)
         self.assertEqual(app.metric[2].value, format_money(kpis.combined))
+        self.assertEqual(app.metric[2].delta_description, DELTA_COLUMN)
         self.assertEqual(app.metric[3].value, format_money(0))
         self.assertEqual(app.metric[3].delta, "Kept out of core burn")
+        self.assertEqual(app.metric[3].delta_description, "")
+        markup = "\n".join(node.value for node in app.html)
+        self.assertIn(KPI_COMPARISON_STYLE.strip(), markup)
+        self.assertIn("font-size: 1.125rem", markup)
+        self.assertIn("stMetricDeltaDescription", markup)
         score = app.dataframe[0].value
         self.assertIn("Personal · Core", score["Line"].tolist())
         self.assertIn("Business · One-offs", score["Line"].tolist())
@@ -585,7 +594,7 @@ class NavigationTests(unittest.TestCase):
         pages = [line for line in text.splitlines() if "st.Page(" in line]
         self.assertIn("cf_planning.py", pages[5])
         self.assertIn("cf2.py", pages[6])
-        self.assertIn('title="CF Concept (2)"', pages[6])
+        self.assertIn('title="CF Analysis"', pages[6])
         self.assertIn('url_path="cf2"', pages[6])
         self.assertNotIn("default=True", pages[6])
         self.assertIn("vwh_pl.py", pages[7])
@@ -593,10 +602,10 @@ class NavigationTests(unittest.TestCase):
         links = [line for line in sidebar.splitlines() if "st.page_link" in line]
         self.assertIn("cf_planning.py", links[5])
         self.assertIn("cf2.py", links[6])
-        self.assertIn('label="CF Concept (2)"', links[6])
+        self.assertIn('label="CF Analysis"', links[6])
         self.assertLess(text.index("require_login()"), text.index("navigation.run()"))
         view = (ROOT / "views" / "cf2.py").read_text(encoding="utf-8")
-        self.assertIn('render_page_title("CF Concept (2)")', view)
+        self.assertIn('render_page_title("CF Analysis")', view)
         self.assertIn("render_cf2", view)
         self.assertNotIn("require_login", view)
         self.assertNotIn("APP_PASSWORD", view)
