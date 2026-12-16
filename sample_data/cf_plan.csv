@@ -25,6 +25,57 @@ Month,income,income_excl_lbsf,lbsf_receipt,exp_recurring,exp_one_off,exp_checkin
 2028-10,11000,11000,0,8000,0,0,0,400,0,2000,2000,2000,0,8000,8400,10000,10000,10400,10400,1000,1000,600,600,12400,15250,7800,10650,0,0,0,0
 2028-11,11000,11000,0,8000,0,0,0,400,0,2000,2000,2000,0,8000,8400,10000,10000,10400,10400,1000,1000,600,600,13400,16250,8400,11250,0,0,0,0
 
+CF_PLAN_TABLE,income_sources
+Month,Source,Amount,Date
+2026-12,Cura,5000,2026-12-17
+2026-12,Chipotle,7000,
+2027-01,Cura,0,2027-01-17
+2027-01,Chipotle,7000,
+2027-02,Cura,0,2027-02-17
+2027-02,Chipotle,7000,
+2027-03,Cura,5000,2027-03-17
+2027-03,Chipotle,7000,
+2027-04,Cura,0,2027-04-17
+2027-04,Chipotle,7000,
+2027-05,Cura,0,2027-05-17
+2027-05,Chipotle,7000,
+2027-06,Cura,5000,2027-06-17
+2027-06,Chipotle,7000,
+2027-07,Cura,0,2027-07-17
+2027-07,Chipotle,7000,
+2027-08,Cura,0,2027-08-17
+2027-08,Chipotle,7000,
+2027-09,Cura,5000,2027-09-17
+2027-09,Chipotle,7000,
+2027-10,Cura,0,2027-10-17
+2027-10,Chipotle,7000,
+2027-11,Cura,0,2027-11-17
+2027-11,Chipotle,7000,
+2027-12,Cura,5000,2027-12-17
+2027-12,Chipotle,7000,
+2028-01,Cura,0,2028-01-17
+2028-01,Chipotle,7000,
+2028-02,Cura,0,2028-02-17
+2028-02,Chipotle,7000,
+2028-03,Cura,5000,2028-03-17
+2028-03,Chipotle,7000,
+2028-04,Cura,0,2028-04-17
+2028-04,Chipotle,7000,
+2028-05,Cura,0,2028-05-17
+2028-05,Chipotle,7000,
+2028-06,Cura,5000,2028-06-17
+2028-06,Chipotle,7000,
+2028-07,Cura,0,2028-07-17
+2028-07,Chipotle,7000,
+2028-08,Cura,0,2028-08-17
+2028-08,Chipotle,7000,
+2028-09,Cura,5000,2028-09-17
+2028-09,Chipotle,7000,
+2028-10,Cura,0,2028-10-17
+2028-10,Chipotle,7000,
+2028-11,Cura,0,2028-11-17
+2028-11,Chipotle,7000,
+
 CF_PLAN_TABLE,due_items
 Date,Description,Amount,Category,Status,Notes
 2026-12-15,Garden wedding payment (sample),2000,Personal,Due,Sample one-off. Not a real event.
@@ -32,6 +83,162 @@ Date,Description,Amount,Category,Status,Notes
 2027-04-01,Sample insurance renewal,500,Insurance,Due,
 2027-06-01,Sample club dues,0,Personal,Missing,Amount is missing.
 2027-07-20,Sample vehicle registration,1500,Vehicle,Due,Fake round number.
+2026-12-17,Line of credit principal paydown,5000,Loan,Due,Fake round number.
+2027-03-17,Line of credit principal paydown,5000,Loan,Due,Fake round number.
+2027-06-17,Line of credit principal paydown,5000,Loan,Due,Fake round number.
+2027-09-17,Line of credit principal paydown,5000,Loan,Due,Fake round number.
+2027-12-17,Line of credit principal paydown,5000,Loan,Due,Fake round number.
+2028-03-17,Line of credit principal paydown,5000,Loan,Due,Fake round number.
+2028-06-17,Line of credit principal paydown,5000,Loan,Due,Fake round number.
+2028-09-17,Line of credit principal paydown,5000,Loan,Due,Fake round number.
+
+CF_PLAN_TABLE,fixed_bills
+Date,Description,Amount,Category,Status,Notes
+2026-12-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2026-12-02,Sample water bill,100,Checking,Paid,Already paid. Fake round number.
+2026-12-03,Sample utilities,500,Fixed,Due,Fake round number.
+2026-12-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2026-12-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2026-12-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2026-12-28,Line of credit interest,400,Interest,Due,Fake round number.
+2027-01-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-01-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-01-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-01-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-01-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-01-28,Line of credit interest,350,Interest,Due,Fake round number.
+2027-02-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-02-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-02-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-02-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-02-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-02-28,Line of credit interest,350,Interest,Due,Fake round number.
+2027-03-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-03-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-03-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-03-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-03-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-03-28,Line of credit interest,350,Interest,Due,Fake round number.
+2027-04-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-04-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-04-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-04-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-04-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-04-28,Line of credit interest,300,Interest,Due,Fake round number.
+2027-05-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-05-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-05-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-05-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-05-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-05-28,Line of credit interest,300,Interest,Due,Fake round number.
+2027-06-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-06-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-06-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-06-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-06-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-06-28,Line of credit interest,300,Interest,Due,Fake round number.
+2027-07-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-07-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-07-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-07-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-07-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-07-28,Line of credit interest,250,Interest,Due,Fake round number.
+2027-08-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-08-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-08-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-08-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-08-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-08-28,Line of credit interest,250,Interest,Due,Fake round number.
+2027-09-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-09-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-09-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-09-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-09-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-09-28,Line of credit interest,250,Interest,Due,Fake round number.
+2027-10-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-10-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-10-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-10-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-10-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-10-28,Line of credit interest,200,Interest,Due,Fake round number.
+2027-11-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-11-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-11-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-11-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-11-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-11-28,Line of credit interest,200,Interest,Due,Fake round number.
+2027-12-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2027-12-03,Sample utilities,500,Fixed,Due,Fake round number.
+2027-12-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2027-12-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2027-12-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2027-12-28,Line of credit interest,200,Interest,Due,Fake round number.
+2028-01-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2028-01-03,Sample utilities,500,Fixed,Due,Fake round number.
+2028-01-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2028-01-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2028-01-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2028-01-28,Line of credit interest,150,Interest,Due,Fake round number.
+2028-02-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2028-02-03,Sample utilities,500,Fixed,Due,Fake round number.
+2028-02-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2028-02-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2028-02-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2028-02-28,Line of credit interest,150,Interest,Due,Fake round number.
+2028-03-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2028-03-03,Sample utilities,500,Fixed,Due,Fake round number.
+2028-03-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2028-03-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2028-03-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2028-03-28,Line of credit interest,150,Interest,Due,Fake round number.
+2028-04-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2028-04-03,Sample utilities,500,Fixed,Due,Fake round number.
+2028-04-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2028-04-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2028-04-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2028-04-28,Line of credit interest,100,Interest,Due,Fake round number.
+2028-05-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2028-05-03,Sample utilities,500,Fixed,Due,Fake round number.
+2028-05-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2028-05-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2028-05-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2028-05-28,Line of credit interest,100,Interest,Due,Fake round number.
+2028-06-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2028-06-03,Sample utilities,500,Fixed,Due,Fake round number.
+2028-06-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2028-06-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2028-06-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2028-06-28,Line of credit interest,100,Interest,Due,Fake round number.
+2028-07-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2028-07-03,Sample utilities,500,Fixed,Due,Fake round number.
+2028-07-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2028-07-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2028-07-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2028-07-28,Line of credit interest,50,Interest,Due,Fake round number.
+2028-08-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2028-08-03,Sample utilities,500,Fixed,Due,Fake round number.
+2028-08-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2028-08-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2028-08-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2028-08-28,Line of credit interest,50,Interest,Due,Fake round number.
+2028-09-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2028-09-03,Sample utilities,500,Fixed,Due,Fake round number.
+2028-09-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2028-09-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2028-09-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2028-09-28,Line of credit interest,50,Interest,Due,Fake round number.
+2028-10-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2028-10-03,Sample utilities,500,Fixed,Due,Fake round number.
+2028-10-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2028-10-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2028-10-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2028-10-28,Line of credit interest,0,Interest,Due,Fake round number.
+2028-11-01,Sample HOA,1500,Fixed,Due,Fake round number.
+2028-11-03,Sample utilities,500,Fixed,Due,Fake round number.
+2028-11-05,Checking-paid bills,0,Checking,Due,Amount is not on file yet.
+2028-11-10,Sample tuition,4000,Tuition,Due,Fake round number.
+2028-11-20,Sample loan payment,2000,Loan,Due,Fake round number.
+2028-11-28,Line of credit interest,0,Interest,Due,Fake round number.
 
 CF_PLAN_TABLE,cards
 Card,DueDate,StatementBalance,MinimumDue,FullPayAmount,MinimumPayAmount,StatementSource,MinSource,Notes
