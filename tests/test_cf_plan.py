@@ -957,6 +957,121 @@ with patch("kirbancials.clock.phoenix_today", return_value=date(2026, 12, 15)):
         self.assertEqual([node.value for node in app.subheader][0], "This month")
 
 
+    def test_checking_due_items_are_not_added_again_as_a_lump(self) -> None:
+        import pandas as pd
+
+        months = _one_month(
+            income_excl_lbsf=11000,
+            exp_recurring=8000,
+            exp_checking_unobserved=300,
+            exp_loc_interest=400,
+            exp_cards_full=0,
+        )
+        due = pd.DataFrame(
+            [
+                ["2026-12-03", "Sample HOA", 200, "Fixed expenses (9554)", "Due", ""],
+                ["2026-12-08", "Sample utilities", 100, "Fixed expenses (9554)", "Due", ""],
+                ["2026-12-04", "Sample water bill", 50, "Fixed expenses (9554)", "Paid", ""],
+                ["2026-12-15", "Garden wedding payment (sample)", 2000, "Personal", "Due", ""],
+                ["2026-12-20", "Sample insurance renewal", 500, "Insurance", "Due", ""],
+                ["2026-12-21", "Sample professional fee", 40, "Professional", "Due", ""],
+                ["2026-12-22", "Sample donation", 10, "Donation", "Due", ""],
+                ["2026-12-23", "Sample education", 15, "Education", "Due", ""],
+                ["2026-12-24", "Sample furniture", 20, "Furniture", "Due", ""],
+                ["2026-12-26", "Sample property tax", 30, "Property tax", "Due", ""],
+            ],
+            columns=list(DUE_COLUMNS),
+        )
+        cash = month_cash_view(months, due, empty_cards(), empty_due_items(), empty_income_sources(), "2026-12")
+        names = cash.bills["Bill"].tolist()
+        self.assertNotIn(CHECKING_BILL, names)
+        self.assertEqual(names.count("Sample HOA"), 1)
+        self.assertEqual(names.count("Sample utilities"), 1)
+        self.assertEqual(str(cash.bills.loc[cash.bills["Bill"].eq("Sample HOA"), "Due date"].iloc[0])[:10], "2026-12-03")
+        self.assertIn(RECURRING_BILL, names)
+        self.assertEqual(
+            cash.bills.loc[cash.bills["Bill"].eq(RECURRING_BILL), "Notes"].iloc[0],
+            "No due date on file.",
+        )
+        self.assertIn(INTEREST_BILL, names)
+        for bill in (
+            "Garden wedding payment (sample)",
+            "Sample insurance renewal",
+            "Sample professional fee",
+            "Sample donation",
+            "Sample education",
+            "Sample furniture",
+            "Sample property tax",
+            "Sample water bill",
+        ):
+            self.assertEqual(names.count(bill), 1)
+        water = cash.bills.loc[cash.bills["Bill"].eq("Sample water bill")].iloc[0]
+        self.assertEqual(water["Status"], "Paid")
+        # 8000 recurring + 400 interest + 200 + 100 + 2000 + 500 + 40 + 10 + 15 + 20 + 30.
+        # The paid $50 and the $300 checking total are not added again.
+        self.assertAlmostEqual(cash.bills_due, 11315)
+        self.assertAlmostEqual(float(cash.bills.loc[cash.bills["Bill"].eq(RECURRING_BILL), "Amount"].iloc[0]), 8000)
+
+    def test_past_due_card_stays_on_the_selected_month(self) -> None:
+        import pandas as pd
+
+        months = _one_month(income_excl_lbsf=5000, exp_cards_full=2000, exp_loc_interest=0)
+        cards = pd.DataFrame(
+            [
+                ["Sample card ending 4444", "2026-11-06", 800, 40, 800, 40, "Statement", "Statement", ""],
+                ["Sample card ending 1111", "2026-12-18", 200, 20, 200, 20, "Statement", "Statement", ""],
+            ],
+            columns=list(CARD_COLUMNS),
+        )
+        december = month_cash_view(
+            months,
+            empty_due_items(),
+            cards,
+            empty_due_items(),
+            empty_income_sources(),
+            "2026-12",
+            today=date(2026, 12, 16),
+        )
+        names = december.bills["Bill"].tolist()
+        self.assertEqual(names.count("Sample card ending 4444"), 1)
+        self.assertEqual(names.count("Sample card ending 1111"), 1)
+        self.assertNotIn(CARD_BILL, names)
+        past = december.bills.loc[december.bills["Bill"].eq("Sample card ending 4444")].iloc[0]
+        self.assertEqual(str(past["Due date"])[:10], "2026-11-06")
+        self.assertAlmostEqual(float(past["Amount"]), 800)
+        self.assertIn("Past due.", past["Notes"])
+        self.assertLess(
+            december.bills.index[december.bills["Bill"].eq("Sample card ending 4444")][0],
+            december.bills.index[december.bills["Bill"].eq("Sample card ending 1111")][0],
+        )
+        only_past = cards.iloc[0:1].reset_index(drop=True)
+        later = month_cash_view(
+            months,
+            empty_due_items(),
+            only_past,
+            empty_due_items(),
+            empty_income_sources(),
+            "2026-12",
+            today=date(2026, 12, 16),
+        )
+        january = month_cash_view(
+            months,
+            empty_due_items(),
+            cards,
+            empty_due_items(),
+            empty_income_sources(),
+            "2027-01",
+            today=date(2026, 12, 16),
+        )
+        self.assertNotIn("Sample card ending 4444", january.bills["Bill"].tolist())
+        self.assertIn("Sample card ending 4444", later.bills["Bill"].tolist())
+        self.assertIn(CARD_BILL, later.bills["Bill"].tolist())
+        november = month_cash_view(months, empty_due_items(), cards, empty_due_items(), empty_income_sources(), "2026-11")
+        self.assertEqual(november.bills["Bill"].tolist().count("Sample card ending 4444"), 1)
+        self.assertNotIn("Past due.", november.bills.loc[november.bills["Bill"].eq("Sample card ending 4444"), "Notes"].iloc[0])
+        self.assertNotIn("Sample card ending 1111", november.bills["Bill"].tolist())
+
+
 class ClockTests(unittest.TestCase):
     def test_sample_today_is_ignored_unless_the_sample_file_is_the_source(self) -> None:
         pinned = date(2026, 5, 5)

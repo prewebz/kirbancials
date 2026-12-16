@@ -110,8 +110,9 @@ INCOME_FALLBACK_CAPTION = (
 )
 NO_USUAL_INCOME_CAPTION = "No usual income is listed for this month."
 FIXED_FALLBACK_CAPTION = (
-    "Recurring bills, checking-paid bills, and line of credit interest "
-    "have no due date in the file, so they are counted on the 1st."
+    "Recurring bills and line of credit interest have no due date in the file, "
+    "so they are counted on the 1st. Checking-paid bills are counted on the 1st "
+    "only when they are not already listed on a due date."
 )
 CARD_STATEMENT_CAPTION = (
     "Card amounts are the statement due. A card with no statement stays on the list "
@@ -127,6 +128,8 @@ CARD_BILL = "Card payment"
 NO_DUE_DATE_NOTE = "No due date on file."
 CARD_LUMP_NOTE = "No due date on file. This is the usual card spend for the month."
 CHECKING_ZERO_NOTE = "Amount is not on file yet."
+CHECKING_DUE_CATEGORY = "Fixed expenses (9554)"
+PAST_DUE_NOTE = "Past due."
 CASH_COLUMNS = ("Due date", "Bill", "Amount", "Status", "Cash left", "Notes")
 INCOME_LINE_COLUMNS = ("Source", "Amount", "Date")
 INCOME_SOURCE_COLUMNS = ("Month", "Source", "Amount")
@@ -573,6 +576,8 @@ def month_cash_view(
     fixed_bills: pd.DataFrame,
     income_sources: pd.DataFrame,
     month: str,
+    *,
+    today: date | None = None,
 ) -> MonthCash:
     """Cash for one month: Cura and Chipotle, then bills on their due dates.
 
@@ -581,16 +586,27 @@ def month_cash_view(
     its place. When the month has no source rows, Cura is ``lbsf_receipt``
     when that column exists, plus ``income_excl_lbsf`` as the rest. Fixed
     bills with a date replace the recurring, checking, and interest lumps.
-    One-off items still come from ``due_items``. A line-of-credit principal
-    paydown stays on the list when that row is in the month, and it is not
-    subtracted. Cura stays in the income. Card rows are the statement amount.
-    When no card is due that month, one line uses ``exp_cards_full``. Paid
-    rows stay in the list and do not reduce cash left. A zero amount stays
-    in the list.
+    One-off items still come from ``due_items``. Checking-paid rows already
+    in ``due_items`` under Fixed expenses (9554) are listed on their own
+    dates and are not added again as ``exp_checking_unobserved``. Recurring
+    bills and line-of-credit interest stay as lumps when no due date is on
+    file. A line-of-credit principal paydown stays on the list when that
+    row is in the month, and it is not subtracted. Cura stays in the income.
+    Card rows are the statement amount, including a card that is past due.
+    When no card is due in the month, one line uses ``exp_cards_full``.
+    Paid rows stay in the list and do not reduce cash left. A zero amount
+    stays in the list.
     """
     row = _month_series(months, month)
     lines, starting, fallback = _income_for_month(income_sources, row, month)
-    drafts, used_fixed_fallback = _bill_drafts(row, due_items, cards, fixed_bills, month)
+    drafts, used_fixed_fallback = _bill_drafts(
+        row,
+        due_items,
+        cards,
+        fixed_bills,
+        month,
+        today=today,
+    )
     bills, bills_due, left = _cash_after_bills(drafts, starting)
     return MonthCash(
         month=_text(month),
@@ -1129,6 +1145,7 @@ def _render_this_month(load: CFPlan, today: date) -> None:
         load.fixed_bills,
         load.income_sources,
         month,
+        today=today,
     )
     if not cash.income_lines.empty:
         st.caption("Usual income")
@@ -1452,6 +1469,8 @@ def _bill_drafts(
     cards: pd.DataFrame,
     fixed_bills: pd.DataFrame,
     month: str,
+    *,
+    today: date | None = None,
 ) -> tuple[list[dict[str, object]], bool]:
     drafts: list[dict[str, object]] = []
     order = 0
@@ -1471,9 +1490,14 @@ def _bill_drafts(
         order += 1
 
     fixed = _dated_in_month(fixed_bills, month, "Date")
+    due = _dated_in_month(due_items, month, "Date")
     used_fallback = fixed.empty
     if used_fallback:
-        for when, bill, amount, status, notes in _fallback_lumps(row, month):
+        for when, bill, amount, status, notes in _fallback_lumps(
+            row,
+            month,
+            skip_checking=_has_checking_due_items(due),
+        ):
             add(when, bill, amount, status, notes)
     else:
         for _, record in fixed.iterrows():
@@ -1484,7 +1508,7 @@ def _bill_drafts(
                 _text(record.get("Status")),
                 _text(record.get("Notes")),
             )
-    for _, record in _dated_in_month(due_items, month, "Date").iterrows():
+    for _, record in due.iterrows():
         add(
             record["_date"],
             _text(record.get("Description")) or "Bill",
@@ -1492,22 +1516,70 @@ def _bill_drafts(
             _text(record.get("Status")),
             _text(record.get("Notes")),
         )
-    due_cards = _dated_in_month(cards, month, "DueDate")
-    if due_cards.empty:
+    in_month, past_due = _cards_for_month(cards, month, today)
+    for _, record in past_due.iterrows():
+        _add_card(add, record, past_due=True)
+    for _, record in in_month.iterrows():
+        _add_card(add, record, past_due=False)
+    if in_month.empty:
         full = _optional_amount(row, "exp_cards_full") if row is not None else None
         if full is not None:
             add(_month_end(month), CARD_BILL, full, "Due", CARD_LUMP_NOTE)
-    else:
-        for _, record in due_cards.iterrows():
-            amount = _number(record.get("FullPayAmount")) if "FullPayAmount" in due_cards.columns else float("nan")
-            notes = _text(record.get("Notes"))
-            if _is_nan(amount) and notes == "":
-                notes = "Statement not on file."
-            add(record["_date"], _text(record.get("Card")) or "Card", amount, "Due", notes)
     return drafts, used_fallback
 
 
-def _fallback_lumps(row: pd.Series | None, month: str) -> list[tuple[object, str, float, str, str]]:
+def _has_checking_due_items(due: pd.DataFrame) -> bool:
+    """True when this month already lists checking-paid bills on a due date."""
+    if due.empty or "Category" not in due.columns:
+        return False
+    return any(_is_checking_due_category(value) for value in due["Category"])
+
+
+def _is_checking_due_category(category: object) -> bool:
+    return " ".join(_text(category).casefold().split()) == CHECKING_DUE_CATEGORY.casefold()
+
+
+def _cards_for_month(
+    cards: pd.DataFrame,
+    month: str,
+    today: date | None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Cards due in the month, plus unpaid cards past due on the current month."""
+    in_month = _dated_in_month(cards, month, "DueDate")
+    current = today.strftime("%Y-%m") if today is not None else ""
+    if (
+        current != _text(month)
+        or cards is None
+        or cards.empty
+        or "DueDate" not in cards.columns
+        or not _MONTH.fullmatch(_text(month))
+    ):
+        return in_month, pd.DataFrame()
+    stamps = pd.to_datetime(cards["DueDate"], errors="coerce")
+    past = stamps.notna() & (stamps < _month_start(month))
+    kept = cards.loc[past].copy()
+    if kept.empty:
+        return in_month, kept
+    kept["_date"] = stamps.loc[kept.index]
+    return in_month, kept
+
+
+def _add_card(add, record: pd.Series, *, past_due: bool) -> None:
+    amount = _number(record.get("FullPayAmount")) if "FullPayAmount" in record.index else float("nan")
+    notes = _text(record.get("Notes"))
+    if _is_nan(amount) and notes == "":
+        notes = "Statement not on file."
+    if past_due and PAST_DUE_NOTE.casefold() not in notes.casefold():
+        notes = f"{notes} {PAST_DUE_NOTE}".strip()
+    add(record["_date"], _text(record.get("Card")) or "Card", amount, "Due", notes)
+
+
+def _fallback_lumps(
+    row: pd.Series | None,
+    month: str,
+    *,
+    skip_checking: bool,
+) -> list[tuple[object, str, float, str, str]]:
     if row is None or not _MONTH.fullmatch(_text(month)):
         return []
     day = _month_start(month)
@@ -1515,10 +1587,11 @@ def _fallback_lumps(row: pd.Series | None, month: str) -> list[tuple[object, str
     recurring = _recurring_amount(row)
     if recurring is not None:
         lumps.append((day, RECURRING_BILL, recurring, "Due", NO_DUE_DATE_NOTE))
-    checking = _optional_amount(row, "exp_checking_unobserved")
-    if checking is not None:
-        note = CHECKING_ZERO_NOTE if abs(checking) < 0.005 else NO_DUE_DATE_NOTE
-        lumps.append((day, CHECKING_BILL, checking, "Due", note))
+    if not skip_checking:
+        checking = _optional_amount(row, "exp_checking_unobserved")
+        if checking is not None:
+            note = CHECKING_ZERO_NOTE if abs(checking) < 0.005 else NO_DUE_DATE_NOTE
+            lumps.append((day, CHECKING_BILL, checking, "Due", note))
     interest = _optional_amount(row, "exp_loc_interest")
     if interest is not None:
         lumps.append((day, INTEREST_BILL, interest, "Due", NO_DUE_DATE_NOTE))
