@@ -782,6 +782,64 @@ class MonthCashTests(unittest.TestCase):
         self.assertEqual(list(named.income_lines["Source"]), ["Chipotle"])
         self.assertAlmostEqual(named.starting_income, 7000)
 
+    def test_pem_counts_in_january_and_not_in_december(self) -> None:
+        import pandas as pd
+
+        months = pd.DataFrame(
+            [
+                _one_month(Month="2026-12", income_excl_lbsf=99999).iloc[0],
+                _one_month(Month="2027-01", income_excl_lbsf=99999).iloc[0],
+            ]
+        )
+        december_sources = pd.DataFrame(
+            [
+                ["2026-12", "Cura", 4000, ""],
+                ["2026-12", "Chipotle", 7000, ""],
+                ["2026-12", "VWH", 3000, ""],
+            ],
+            columns=[*INCOME_SOURCE_COLUMNS, "Date"],
+        )
+        december = month_cash_view(
+            months, empty_due_items(), empty_cards(), empty_due_items(), december_sources, "2026-12"
+        )
+        self.assertEqual(list(december.income_lines["Source"]), ["Cura", "Chipotle"])
+        self.assertNotIn("PEM", december.income_lines["Source"].tolist())
+        self.assertNotIn("VWH", december.income_lines["Source"].tolist())
+        self.assertAlmostEqual(december.starting_income, 11000)
+
+        january_sources = pd.DataFrame(
+            [
+                ["2027-01", "VWH", 3000, ""],
+                ["2027-01", "Chipotle", 7000, ""],
+                ["2027-01", "Cura", 4000, ""],
+                ["2027-01", "PEM", 1000, ""],
+                ["2027-01", "PEM Fund I", 250, ""],
+                ["2027-01", "PEM", 0, ""],
+            ],
+            columns=[*INCOME_SOURCE_COLUMNS, "Date"],
+        )
+        january = month_cash_view(
+            months, empty_due_items(), empty_cards(), empty_due_items(), january_sources, "2027-01"
+        )
+        self.assertEqual(list(january.income_lines["Source"]), ["Cura", "Chipotle", "PEM"])
+        self.assertAlmostEqual(float(january.income_lines.iloc[2]["Amount"]), 1250)
+        self.assertAlmostEqual(january.starting_income, 12250)
+        self.assertNotIn("VWH", january.income_lines["Source"].tolist())
+
+        zero_only = pd.DataFrame(
+            [
+                ["2027-01", "Cura", 4000, ""],
+                ["2027-01", "Chipotle", 7000, ""],
+                ["2027-01", "pem", 0, ""],
+            ],
+            columns=[*INCOME_SOURCE_COLUMNS, "Date"],
+        )
+        quiet = month_cash_view(
+            months, empty_due_items(), empty_cards(), empty_due_items(), zero_only, "2027-01"
+        )
+        self.assertEqual(list(quiet.income_lines["Source"]), ["Cura", "Chipotle"])
+        self.assertAlmostEqual(quiet.starting_income, 11000)
+
     def test_note_only_sources_do_not_fall_back_to_the_month_total(self) -> None:
         import pandas as pd
 

@@ -12,7 +12,8 @@ may be absent or empty.
 The page opens with one month. That month defaults to today in
 America/Phoenix, and the menu can show any other month in the plan. It
 starts with Cura and Chipotle, then lists each bill on its due date and the
-cash left. Cura is the note payment and is included here. The 12-month and
+cash left. PEM is added in January, April, July, and October, the month
+after each quarter. Cura is the note payment and is included here. The 12-month and
 24-month plan below is unchanged: that plan still sets the note aside for
 the line of credit. Switching "Include LBSF note" or the card scenario only
 changes that long plan. The one-month view uses statement card amounts.
@@ -99,6 +100,7 @@ CHART_CAPTION = (
 DUE_NOTE = "Send a new due item and it will be added to this list."
 THIS_MONTH_CAPTION = (
     "Starts with Cura and Chipotle, then each bill on the day it is due. "
+    "PEM is added in January, April, July, and October, the month after each quarter. "
     "Cash left starts at that income and drops as each unpaid bill comes due. "
     "Paid items stay on the list and do not change the cash left. "
     "Cura is the note payment and is included here. "
@@ -135,6 +137,7 @@ INCOME_LINE_COLUMNS = ("Source", "Amount", "Date")
 INCOME_SOURCE_COLUMNS = ("Month", "Source", "Amount")
 CURA_LABEL = "Cura"
 CHIPOTLE_LABEL = "Chipotle"
+PEM_LABEL = "PEM"
 OTHER_USUAL_INCOME = "Other usual income"
 DOUBLE_COUNT_CAPTION = (
     "Everyday card spend is not added on top of this month's statement. "
@@ -581,9 +584,10 @@ def month_cash_view(
 ) -> MonthCash:
     """Cash for one month: Cura and Chipotle, then bills on their due dates.
 
-    Starting income is Cura plus Chipotle. Cura is the note payment. A source
-    named for the LBSF note is labeled Cura and included. VWH is not used in
-    its place. When the month has no source rows, Cura is ``lbsf_receipt``
+    Starting income is Cura plus Chipotle. PEM is added in January, April,
+    July, and October, the month after each quarter. Cura is the note
+    payment. A source named for the LBSF note is labeled Cura and included.
+    VWH is not used in its place. When the month has no source rows, Cura is ``lbsf_receipt``
     when that column exists, plus ``income_excl_lbsf`` as the rest. Fixed
     bills with a date replace the recurring, checking, and interest lumps.
     One-off items still come from ``due_items``. Checking-paid rows already
@@ -1338,7 +1342,7 @@ def _income_for_month(
     row: pd.Series | None,
     month: str,
 ) -> tuple[pd.DataFrame, float, bool]:
-    """Cura plus Chipotle, or the month total with the note still included."""
+    """Cura plus Chipotle, plus PEM in the month it arrives, or the month total."""
     named = _named_income_rows(sources, month)
     if named is None:
         lines, total = _fallback_income_lines(row)
@@ -1372,9 +1376,13 @@ def _starting_lines(
     named: list[tuple[str, float, str]],
     row: pd.Series | None,
 ) -> list[tuple[str, float, str]]:
-    """Cura and Chipotle only. A note alias is labeled Cura and kept."""
+    """Cura, then Chipotle, then PEM. A note alias is labeled Cura and kept."""
     explicit_cura = any(_text(source).casefold() == "cura" for source, _, _ in named)
-    grouped: dict[str, list[tuple[float, str]]] = {CURA_LABEL: [], CHIPOTLE_LABEL: []}
+    grouped: dict[str, list[tuple[float, str]]] = {
+        CURA_LABEL: [],
+        CHIPOTLE_LABEL: [],
+        PEM_LABEL: [],
+    }
     for source, amount, when in named:
         if _is_nan(amount):
             continue
@@ -1383,13 +1391,16 @@ def _starting_lines(
             continue
         if label == CURA_LABEL and explicit_cura and _text(source).casefold() != "cura":
             continue
-        grouped[label].append((round(float(amount), 2), when))
+        rounded = round(float(amount), 2)
+        if label == PEM_LABEL and abs(rounded) < 0.005:
+            continue
+        grouped[label].append((rounded, when))
     if not grouped[CURA_LABEL] and row is not None:
         receipt = _optional_amount(row, "lbsf_receipt")
         if receipt is not None:
             grouped[CURA_LABEL].append((receipt, ""))
     lines: list[tuple[str, float, str]] = []
-    for label in (CURA_LABEL, CHIPOTLE_LABEL):
+    for label in (CURA_LABEL, CHIPOTLE_LABEL, PEM_LABEL):
         items = grouped[label]
         if not items:
             continue
@@ -1440,12 +1451,14 @@ def _sum_amounts(amounts) -> float:
 
 
 def _starting_label(source: object) -> str | None:
-    """Cura for the note, Chipotle for Chipotle. Other names are not the start."""
+    """Cura, Chipotle, or PEM. Other names, including VWH, are not the start."""
     name = " ".join(_text(source).casefold().split())
     if name == "":
         return None
     if "chipotle" in name:
         return CHIPOTLE_LABEL
+    if "pem" in name:
+        return PEM_LABEL
     if name == "cura" or _is_note_receipt(source):
         return CURA_LABEL
     return None
