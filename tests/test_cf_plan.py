@@ -14,28 +14,42 @@ from unittest.mock import patch
 from kirbancials.activity import decode_gzip_csv
 from kirbancials.cf_plan import (
     ACTUALS_EMPTY,
+    CARD_BILL,
     CARD_COLUMNS,
+    CARD_STATEMENT_CAPTION,
     CF_ENV,
     CF_ENV_GZ,
     CF_PAGE,
     CF_SAMPLE_TODAY,
+    CHECKING_BILL,
     DEFERRED_CAPTION,
     DUE_COLUMNS,
     DUE_NOTE,
     FULL_LABEL,
     HORIZON_24,
+    INCOME_SOURCE_COLUMNS,
+    INTEREST_BILL,
     MIN_LABEL,
     NO_CF,
     NOT_ON_FILE,
+    PLAN_BELOW_CAPTION,
+    RECURRING_BILL,
     REQUIRED_MONTH_COLUMNS,
     SAMPLE_BANNER,
     SAMPLE_CF,
+    THIS_MONTH_CAPTION,
     WITH_NOTE,
     WITHOUT_NOTE,
     actuals_view,
     cards_view,
+    cash_outcome_label,
     cumulative_chart,
+    default_cash_month,
     due_items_view,
+    empty_cards,
+    empty_due_items,
+    empty_income_sources,
+    month_cash_view,
     monthly_view,
     page_today,
     parse_cf_plan,
@@ -82,6 +96,40 @@ def _plan(*blocks: str) -> str:
 
 def _gz(text: str) -> str:
     return base64.b64encode(gzip.compress(text.encode("utf-8"))).decode("ascii")
+
+
+def _table(value):
+    data = getattr(value, "data", None)
+    if data is not None and not hasattr(value, "iloc"):
+        return data
+    return value
+
+
+def _frame_with(app, column: str):
+    found = []
+    for node in app.dataframe:
+        frame = _table(node.value)
+        if column in list(frame.columns):
+            found.append(frame)
+    if len(found) != 1:
+        raise AssertionError(f"{column}: {len(found)} frames")
+    return found[0]
+
+
+def _metric(app, label: str):
+    for metric in app.metric:
+        if metric.label == label:
+            return metric
+    raise AssertionError(label)
+
+
+def _one_month(**overrides) -> "object":
+    import pandas as pd
+
+    values = {column: 0.0 for column in REQUIRED_MONTH_COLUMNS if column != "Month"}
+    values["Month"] = "2026-12"
+    values.update(overrides)
+    return pd.DataFrame([values])
 
 
 def _sample():
@@ -179,6 +227,14 @@ class ParseTests(unittest.TestCase):
                 "Sample insurance renewal",
                 "Sample club dues",
                 "Sample vehicle registration",
+                "Line of credit principal paydown",
+                "Line of credit principal paydown",
+                "Line of credit principal paydown",
+                "Line of credit principal paydown",
+                "Line of credit principal paydown",
+                "Line of credit principal paydown",
+                "Line of credit principal paydown",
+                "Line of credit principal paydown",
             ],
         )
         zero = loaded.due_items.loc[loaded.due_items["Description"].eq("Sample club dues")].iloc[0]
@@ -298,6 +354,8 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(loaded.cards.empty)
         self.assertTrue(loaded.actuals.empty)
         self.assertEqual(len(loaded.due_items), 2)
+        self.assertTrue(loaded.income_sources.empty)
+        self.assertTrue(loaded.fixed_bills.empty)
         gift = loaded.due_items.iloc[0]
         self.assertTrue(gift["Amount"] != gift["Amount"])
         assert loaded.warning is not None
@@ -473,6 +531,547 @@ class WindowTests(unittest.TestCase):
         self.assertAlmostEqual(summary.peak_drain, float(self.year["bs_drain_full"].max()))
 
 
+class MonthCashTests(unittest.TestCase):
+    def test_sample_december_walks_cash_and_leaves_the_note_out(self) -> None:
+        loaded = _sample()
+        cash = month_cash_view(
+            loaded.months,
+            loaded.due_items,
+            loaded.cards,
+            loaded.fixed_bills,
+            loaded.income_sources,
+            "2026-12",
+        )
+        self.assertFalse(cash.used_income_fallback)
+        self.assertFalse(cash.used_fixed_fallback)
+        self.assertEqual(cash_outcome_label(cash.left), "Shortfall")
+        self.assertEqual(list(cash.income_lines["Source"]), ["Cura", "Chipotle"])
+        self.assertAlmostEqual(float(cash.income_lines.iloc[0]["Amount"]), 5000)
+        self.assertEqual(str(cash.income_lines.iloc[0]["Date"])[:10], "2026-12-17")
+        self.assertAlmostEqual(float(cash.income_lines.iloc[1]["Amount"]), 7000)
+        self.assertAlmostEqual(cash.starting_income, 12000)
+        self.assertAlmostEqual(cash.bills_due, 13400)
+        self.assertAlmostEqual(cash.left, -1400)
+        self.assertAlmostEqual(cash.paydown_note or 0, 5000)
+        self.assertEqual(
+            list(cash.bills["Bill"]),
+            [
+                "Sample HOA",
+                "Sample water bill",
+                "Sample utilities",
+                "Checking-paid bills",
+                "Sample tuition",
+                "Garden wedding payment (sample)",
+                "Line of credit principal paydown",
+                "Sample card ending 1111",
+                "Sample loan payment",
+                "Sample card ending 2222",
+                "Line of credit interest",
+                "Sample card ending 3333",
+            ],
+        )
+        self.assertEqual(
+            [round(float(value), 2) for value in cash.bills["Cash left"]],
+            [10500, 10500, 10000, 10000, 6000, 4000, 4000, 2000, 0, -1000, -1400, -1400],
+        )
+        water = cash.bills.loc[cash.bills["Bill"].eq("Sample water bill")].iloc[0]
+        self.assertEqual(water["Status"], "Paid")
+        self.assertAlmostEqual(float(water["Amount"]), 100)
+        checking = cash.bills.loc[cash.bills["Bill"].eq("Checking-paid bills")].iloc[0]
+        self.assertAlmostEqual(float(checking["Amount"]), 0)
+        missing = cash.bills.loc[cash.bills["Bill"].eq("Sample card ending 3333")].iloc[0]
+        self.assertTrue(missing["Amount"] != missing["Amount"])
+        self.assertNotIn(RECURRING_BILL, cash.bills["Bill"].tolist())
+        self.assertNotIn(CARD_BILL, cash.bills["Bill"].tolist())
+        dates = list(cash.bills["Due date"])
+        self.assertEqual(dates, sorted(dates))
+
+    def test_sample_month_matches_the_plan_without_the_note(self) -> None:
+        loaded = _sample()
+        for _, row in loaded.months.iterrows():
+            cash = month_cash_view(
+                loaded.months,
+                loaded.due_items,
+                loaded.cards,
+                loaded.fixed_bills,
+                loaded.income_sources,
+                row["Month"],
+            )
+            cura = cash.income_lines.loc[cash.income_lines["Source"].eq("Cura")].iloc[0]
+            chipotle = cash.income_lines.loc[cash.income_lines["Source"].eq("Chipotle")].iloc[0]
+            self.assertAlmostEqual(float(cura["Amount"]), float(row["lbsf_receipt"]))
+            self.assertAlmostEqual(float(chipotle["Amount"]), 7000)
+            self.assertAlmostEqual(cash.starting_income, float(cura["Amount"]) + float(chipotle["Amount"]))
+            self.assertNotIn("VWH", cash.income_lines["Source"].tolist())
+            paydown = cash.bills.loc[cash.bills["Bill"].eq("Line of credit principal paydown")]
+            if float(row["exp_lbsf_paydown"]) > 0:
+                self.assertEqual(len(paydown), 1)
+                self.assertAlmostEqual(float(paydown.iloc[0]["Amount"]), float(row["exp_lbsf_paydown"]))
+            else:
+                self.assertTrue(paydown.empty)
+            self.assertAlmostEqual(float(cash.bills["Cash left"].iloc[-1]), cash.left)
+            self.assertAlmostEqual(cash.left, round(cash.starting_income - cash.bills_due, 2))
+
+    def test_march_is_a_surplus_and_january_uses_the_card_lump(self) -> None:
+        loaded = _sample()
+        march = month_cash_view(
+            loaded.months,
+            loaded.due_items,
+            loaded.cards,
+            loaded.fixed_bills,
+            loaded.income_sources,
+            "2027-03",
+        )
+        self.assertEqual(list(march.income_lines["Source"]), ["Cura", "Chipotle"])
+        self.assertAlmostEqual(march.starting_income, 12000)
+        self.assertIn("Line of credit principal paydown", march.bills["Bill"].tolist())
+        self.assertEqual(
+            march.bills.loc[march.bills["Bill"].eq("Line of credit principal paydown"), "Status"].iloc[0],
+            "Note",
+        )
+        self.assertEqual(cash_outcome_label(march.left), "Surplus")
+        self.assertAlmostEqual(march.left, 1650)
+        january = month_cash_view(
+            loaded.months,
+            loaded.due_items,
+            loaded.cards,
+            loaded.fixed_bills,
+            loaded.income_sources,
+            "2027-01",
+        )
+        self.assertAlmostEqual(january.starting_income, 7000)
+        self.assertAlmostEqual(float(january.income_lines.loc[january.income_lines["Source"].eq("Cura"), "Amount"].iloc[0]), 0)
+        self.assertAlmostEqual(january.left, -4350)
+        self.assertNotIn("Line of credit principal paydown", january.bills["Bill"].tolist())
+        self.assertIn("Sample moving cost", january.bills["Bill"].tolist())
+        self.assertNotIn("Garden wedding payment (sample)", january.bills["Bill"].tolist())
+        card = january.bills.loc[january.bills["Bill"].eq(CARD_BILL)].iloc[0]
+        self.assertAlmostEqual(float(card["Amount"]), 2000)
+        self.assertEqual(str(card["Due date"])[:10], "2027-01-31")
+        june = month_cash_view(
+            loaded.months,
+            loaded.due_items,
+            loaded.cards,
+            loaded.fixed_bills,
+            loaded.income_sources,
+            "2027-06",
+        )
+        dues = june.bills.loc[june.bills["Bill"].eq("Sample club dues")].iloc[0]
+        self.assertAlmostEqual(float(dues["Amount"]), 0)
+        self.assertEqual(dues["Status"], "Missing")
+
+    def test_missing_source_table_uses_income_excl_lbsf_and_lumps(self) -> None:
+        import pandas as pd
+
+        months = _one_month(
+            income=16000,
+            income_excl_lbsf=11000,
+            exp_recurring=8000,
+            exp_checking_unobserved=0,
+            exp_loc_interest=400,
+            exp_lbsf_paydown=5000,
+            exp_other=13400,
+            exp_cards_full=3000,
+            exp_one_off=2000,
+        )
+        due = pd.DataFrame(
+            [
+                ["2026-12-15", "Garden wedding payment (sample)", 2000, "Personal", "Due", ""],
+                ["2026-12-02", "Already sent", 50, "Personal", "Paid", ""],
+                ["2026-12-04", "Sample club dues", 0, "Personal", "Missing", ""],
+                ["2027-01-10", "Next month", 9, "Personal", "Due", ""],
+            ],
+            columns=list(DUE_COLUMNS),
+        )
+        cards = pd.DataFrame(
+            [
+                ["Later card", "2026-12-22", 1000, 50, 1000, 50, "Statement", "Statement", ""],
+                ["Earlier card", "2026-12-18", 2000, 100, 2000, 100, "Statement", "Statement", ""],
+                ["Blank card", "2026-12-28", "", "", "", "", "", "", ""],
+            ],
+            columns=list(CARD_COLUMNS),
+        )
+        cash = month_cash_view(months, due, cards, empty_due_items(), empty_income_sources(), "2026-12")
+        self.assertTrue(cash.used_income_fallback)
+        self.assertTrue(cash.used_fixed_fallback)
+        self.assertEqual(list(cash.income_lines["Source"]), ["Other usual income"])
+        self.assertAlmostEqual(cash.starting_income, 11000)
+        self.assertNotIn("Line of credit principal paydown", cash.bills["Bill"].tolist())
+        self.assertEqual(
+            list(cash.bills["Bill"]),
+            [
+                RECURRING_BILL,
+                CHECKING_BILL,
+                INTEREST_BILL,
+                "Already sent",
+                "Sample club dues",
+                "Garden wedding payment (sample)",
+                "Earlier card",
+                "Later card",
+                "Blank card",
+            ],
+        )
+        paid = cash.bills.loc[cash.bills["Bill"].eq("Already sent")].iloc[0]
+        previous = cash.bills.iloc[int(paid.name) - 1]["Cash left"]
+        self.assertAlmostEqual(float(paid["Cash left"]), float(previous))
+        zero = cash.bills.loc[cash.bills["Bill"].eq("Sample club dues")].iloc[0]
+        self.assertAlmostEqual(float(zero["Amount"]), 0)
+        blank = cash.bills.loc[cash.bills["Bill"].eq("Blank card")].iloc[0]
+        self.assertTrue(blank["Amount"] != blank["Amount"])
+        self.assertAlmostEqual(float(blank["Cash left"]), float(cash.bills.iloc[int(blank.name) - 1]["Cash left"]))
+        # 8000 + 0 + 400 + 2000 + 1000 + 2000. Paid 50 and the blank card do not count.
+        self.assertAlmostEqual(cash.bills_due, 13400)
+        self.assertAlmostEqual(cash.left, -2400)
+        self.assertEqual(cash.bills.loc[cash.bills["Bill"].eq(CHECKING_BILL), "Notes"].iloc[0], "Amount is not on file yet.")
+        noted_months = months.copy()
+        noted_months["lbsf_receipt"] = 5000
+        noted = month_cash_view(noted_months, due, cards, empty_due_items(), empty_income_sources(), "2026-12")
+        self.assertEqual(list(noted.income_lines["Source"]), ["Cura", "Other usual income"])
+        self.assertAlmostEqual(noted.starting_income, 16000)
+        self.assertNotIn("Line of credit principal paydown", noted.bills["Bill"].tolist())
+        with_paydown = pd.concat(
+            [
+                due,
+                pd.DataFrame(
+                    [["2026-12-17", "Line of credit principal paydown", 5000, "Loan", "Due", ""]],
+                    columns=list(DUE_COLUMNS),
+                ),
+            ],
+            ignore_index=True,
+        )
+        shown = month_cash_view(noted_months, with_paydown, cards, empty_due_items(), empty_income_sources(), "2026-12")
+        self.assertIn("Line of credit principal paydown", shown.bills["Bill"].tolist())
+        self.assertEqual(
+            shown.bills.loc[shown.bills["Bill"].eq("Line of credit principal paydown"), "Status"].iloc[0],
+            "Note",
+        )
+        self.assertAlmostEqual(shown.bills_due, 13400)
+        self.assertAlmostEqual(shown.left, 2600)
+
+    def test_cura_is_the_note_and_vwh_is_not_used_instead(self) -> None:
+        import pandas as pd
+
+        months = _one_month(income=16000, income_excl_lbsf=99999)
+        sources = pd.DataFrame(
+            [
+                ["2026-12", "Chipotle", 7000],
+                ["2026-12", "Cura", 4000],
+                ["2026-12", "LBSF Principal", 5000],
+                ["2026-12", "Harbor Note", 80],
+                ["2026-12", "LBSF Interest", 25],
+            ],
+            columns=list(INCOME_SOURCE_COLUMNS),
+        )
+        cash = month_cash_view(months, empty_due_items(), empty_cards(), empty_due_items(), sources, "2026-12")
+        self.assertEqual(list(cash.income_lines["Source"]), ["Cura", "Chipotle"])
+        self.assertAlmostEqual(float(cash.income_lines.iloc[0]["Amount"]), 4000)
+        self.assertAlmostEqual(cash.starting_income, 11000)
+        self.assertFalse(cash.used_income_fallback)
+        alias = pd.DataFrame(
+            [["2026-12", "LBSF Principal (LTCG)", 5000], ["2026-12", "Chipotle NNN", 7000]],
+            columns=list(INCOME_SOURCE_COLUMNS),
+        )
+        labeled = month_cash_view(months, empty_due_items(), empty_cards(), empty_due_items(), alias, "2026-12")
+        self.assertEqual(list(labeled.income_lines["Source"]), ["Cura", "Chipotle"])
+        self.assertAlmostEqual(labeled.starting_income, 12000)
+        rents = pd.DataFrame(
+            [["2026-12", "VWH rents", 4000], ["2026-12", "Chipotle", 7000]],
+            columns=list(INCOME_SOURCE_COLUMNS),
+        )
+        named = month_cash_view(months, empty_due_items(), empty_cards(), empty_due_items(), rents, "2026-12")
+        self.assertEqual(list(named.income_lines["Source"]), ["Chipotle"])
+        self.assertAlmostEqual(named.starting_income, 7000)
+
+    def test_note_only_sources_do_not_fall_back_to_the_month_total(self) -> None:
+        import pandas as pd
+
+        months = _one_month(income_excl_lbsf=11000)
+        sources = pd.DataFrame(
+            [["2026-12", "LBSF Principal (LTCG)", 5000]],
+            columns=list(INCOME_SOURCE_COLUMNS),
+        )
+        cash = month_cash_view(months, empty_due_items(), empty_cards(), empty_due_items(), sources, "2026-12")
+        self.assertFalse(cash.used_income_fallback)
+        self.assertEqual(list(cash.income_lines["Source"]), ["Cura"])
+        self.assertAlmostEqual(cash.starting_income, 5000)
+        self.assertNotAlmostEqual(cash.starting_income, 11000)
+        self.assertEqual(cash_outcome_label(cash.left), "Surplus")
+
+    def test_fixed_bills_replace_the_lumps_for_that_month_only(self) -> None:
+        import pandas as pd
+
+        months = pd.DataFrame(
+            [
+                _one_month(income_excl_lbsf=100, exp_recurring=80, exp_loc_interest=10, exp_cards_full=5).iloc[0],
+                _one_month(
+                    Month="2027-01",
+                    income_excl_lbsf=100,
+                    exp_recurring=80,
+                    exp_loc_interest=10,
+                    exp_cards_full=5,
+                ).iloc[0],
+            ]
+        )
+        fixed = pd.DataFrame(
+            [["2026-12-09", "Sample tuition", 40, "Tuition", "Due", ""]],
+            columns=list(DUE_COLUMNS),
+        )
+        december = month_cash_view(months, empty_due_items(), empty_cards(), fixed, empty_income_sources(), "2026-12")
+        self.assertFalse(december.used_fixed_fallback)
+        self.assertEqual(december.bills["Bill"].tolist(), ["Sample tuition", CARD_BILL])
+        self.assertNotIn(RECURRING_BILL, december.bills["Bill"].tolist())
+        self.assertNotIn(INTEREST_BILL, december.bills["Bill"].tolist())
+        january = month_cash_view(months, empty_due_items(), empty_cards(), fixed, empty_income_sources(), "2027-01")
+        self.assertTrue(january.used_fixed_fallback)
+        self.assertIn(RECURRING_BILL, january.bills["Bill"].tolist())
+        self.assertIn(INTEREST_BILL, january.bills["Bill"].tolist())
+
+    def test_recurring_lump_is_derived_when_the_column_is_absent(self) -> None:
+        months = _one_month(
+            income_excl_lbsf=11000,
+            exp_other=13400,
+            exp_loc_interest=400,
+            exp_lbsf_paydown=5000,
+            exp_cards_full=0,
+        )
+        self.assertNotIn("exp_recurring", months.columns)
+        cash = month_cash_view(months, empty_due_items(), empty_cards(), empty_due_items(), empty_income_sources(), "2026-12")
+        recurring = cash.bills.loc[cash.bills["Bill"].eq(RECURRING_BILL)].iloc[0]
+        self.assertAlmostEqual(float(recurring["Amount"]), 8000)
+        self.assertEqual(str(recurring["Due date"])[:10], "2026-12-01")
+
+    def test_paid_status_is_exact_and_unpaid_still_counts(self) -> None:
+        import pandas as pd
+
+        months = _one_month(income_excl_lbsf=100, exp_cards_full=0, exp_loc_interest=0)
+        due = pd.DataFrame(
+            [
+                ["2026-12-03", "Still due", 10, "Personal", "Unpaid", ""],
+                ["2026-12-02", "Done", 40, "Personal", " paid ", ""],
+            ],
+            columns=list(DUE_COLUMNS),
+        )
+        cash = month_cash_view(months, due, empty_cards(), empty_due_items(), empty_income_sources(), "2026-12")
+        # Interest lump is 0 and still listed. Card lump is 0 and still listed.
+        done = cash.bills.loc[cash.bills["Bill"].eq("Done")].iloc[0]
+        self.assertEqual(done["Status"], "paid")
+        still = cash.bills.loc[cash.bills["Bill"].eq("Still due")].iloc[0]
+        self.assertAlmostEqual(float(still["Cash left"]), float(done["Cash left"]) - 10)
+        self.assertAlmostEqual(cash.bills_due, 10)
+        self.assertEqual(cash_outcome_label(cash.left), "Surplus")
+
+    def test_bad_income_source_is_dropped_without_the_cell_text(self) -> None:
+        text = _plan(
+            _block("months", list(REQUIRED_MONTH_COLUMNS), [_month_row(income_excl_lbsf="11000")]),
+            _block(
+                "income_sources",
+                list(INCOME_SOURCE_COLUMNS),
+                [
+                    ["2026-12", "Chipotle", "7000"],
+                    ["2026-12", "VWH", SENTINEL],
+                    ["nope", "Secret source", "4"],
+                ],
+            ),
+            _meta(),
+        )
+        loaded = parse_cf_plan(text)
+        assert loaded.warning is not None
+        self.assertIn("dropped", loaded.warning)
+        self.assertNotIn(SENTINEL, loaded.warning)
+        self.assertNotIn("Secret source", loaded.warning)
+        self.assertEqual(list(loaded.income_sources["Source"]), ["Chipotle"])
+        cash = month_cash_view(
+            loaded.months,
+            loaded.due_items,
+            loaded.cards,
+            loaded.fixed_bills,
+            loaded.income_sources,
+            "2026-12",
+        )
+        self.assertAlmostEqual(cash.starting_income, 7000)
+        self.assertFalse(cash.used_income_fallback)
+
+    def test_missing_optional_columns_warn_and_the_month_still_loads(self) -> None:
+        text = _plan(
+            _block("months", list(REQUIRED_MONTH_COLUMNS), [_month_row(income_excl_lbsf="40")]),
+            _block("income_sources", ["Month", "Amount"], [["2026-12", "9"]]),
+            _block("fixed_bills", ["Date", "Amount"], [["2026-12-01", "3"]]),
+            _meta(),
+        )
+        loaded = parse_cf_plan(text)
+        assert loaded.warning is not None
+        self.assertIn("income sources", loaded.warning)
+        self.assertIn("fixed bills", loaded.warning)
+        self.assertNotIn("9", loaded.warning)
+        self.assertEqual(len(loaded.months), 1)
+        self.assertTrue(loaded.income_sources.empty)
+        self.assertTrue(loaded.fixed_bills.empty)
+        cash = month_cash_view(
+            loaded.months,
+            loaded.due_items,
+            loaded.cards,
+            loaded.fixed_bills,
+            loaded.income_sources,
+            "2026-12",
+        )
+        self.assertTrue(cash.used_income_fallback)
+        self.assertAlmostEqual(cash.starting_income, 40)
+
+    def test_default_month_follows_phoenix_today_then_plan_start(self) -> None:
+        loaded = _sample()
+        self.assertEqual(default_cash_month(loaded.months, date(2026, 12, 15), "2026-12"), "2026-12")
+        self.assertEqual(default_cash_month(loaded.months, date(2024, 1, 1), "2026-12"), "2026-12")
+        self.assertEqual(default_cash_month(loaded.months, date(2029, 6, 1), "2026-12"), "2026-12")
+        self.assertEqual(default_cash_month(loaded.months, date(2029, 6, 1), ""), "2026-12")
+        self.assertEqual(default_cash_month(loaded.months.iloc[0:0], date(2026, 12, 15), "2026-12"), "")
+
+    def test_other_month_picker_shows_that_month(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        script = """
+import os
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+import streamlit as st
+os.environ.pop("FINANCE_CF_PLAN_CSV", None)
+os.environ.pop("FINANCE_CF_PLAN_CSV_GZ", None)
+os.environ.pop("CF_SAMPLE_TODAY", None)
+st.session_state["cf_cash_month"] = "2027-01"
+import kirbancials.cf_plan as cf
+cf.RENDER_CF_CSV = Path("/tmp/cf-no-secret-84f8.csv")
+with patch("kirbancials.clock.phoenix_today", return_value=date(2026, 12, 15)):
+    cf.render_cf_planning()
+"""
+        app = AppTest.from_string(script, default_timeout=60).run()
+        self.assertEqual(list(app.exception), [])
+        self.assertEqual(app.selectbox[0].value, "2027-01")
+        captions = "\n".join(node.value for node in app.caption)
+        self.assertIn("Showing Jan 2027.", captions)
+        self.assertNotIn("Showing Dec 2026, this month.", captions)
+        bills = _frame_with(app, "Cash left")
+        self.assertIn("Sample moving cost", bills["Bill"].tolist())
+        self.assertNotIn("Garden wedding payment (sample)", bills["Bill"].tolist())
+        self.assertEqual(_metric(app, "Shortfall").value, format_signed_money(-4350))
+        self.assertEqual(_frame_with(app, "Source")["Source"].tolist(), ["Cura", "Chipotle"])
+        self.assertEqual([node.value for node in app.subheader][0], "This month")
+
+
+    def test_checking_due_items_are_not_added_again_as_a_lump(self) -> None:
+        import pandas as pd
+
+        months = _one_month(
+            income_excl_lbsf=11000,
+            exp_recurring=8000,
+            exp_checking_unobserved=300,
+            exp_loc_interest=400,
+            exp_cards_full=0,
+        )
+        due = pd.DataFrame(
+            [
+                ["2026-12-03", "Sample HOA", 200, "Fixed expenses (9554)", "Due", ""],
+                ["2026-12-08", "Sample utilities", 100, "Fixed expenses (9554)", "Due", ""],
+                ["2026-12-04", "Sample water bill", 50, "Fixed expenses (9554)", "Paid", ""],
+                ["2026-12-15", "Garden wedding payment (sample)", 2000, "Personal", "Due", ""],
+                ["2026-12-20", "Sample insurance renewal", 500, "Insurance", "Due", ""],
+                ["2026-12-21", "Sample professional fee", 40, "Professional", "Due", ""],
+                ["2026-12-22", "Sample donation", 10, "Donation", "Due", ""],
+                ["2026-12-23", "Sample education", 15, "Education", "Due", ""],
+                ["2026-12-24", "Sample furniture", 20, "Furniture", "Due", ""],
+                ["2026-12-26", "Sample property tax", 30, "Property tax", "Due", ""],
+            ],
+            columns=list(DUE_COLUMNS),
+        )
+        cash = month_cash_view(months, due, empty_cards(), empty_due_items(), empty_income_sources(), "2026-12")
+        names = cash.bills["Bill"].tolist()
+        self.assertNotIn(CHECKING_BILL, names)
+        self.assertEqual(names.count("Sample HOA"), 1)
+        self.assertEqual(names.count("Sample utilities"), 1)
+        self.assertEqual(str(cash.bills.loc[cash.bills["Bill"].eq("Sample HOA"), "Due date"].iloc[0])[:10], "2026-12-03")
+        self.assertIn(RECURRING_BILL, names)
+        self.assertEqual(
+            cash.bills.loc[cash.bills["Bill"].eq(RECURRING_BILL), "Notes"].iloc[0],
+            "No due date on file.",
+        )
+        self.assertIn(INTEREST_BILL, names)
+        for bill in (
+            "Garden wedding payment (sample)",
+            "Sample insurance renewal",
+            "Sample professional fee",
+            "Sample donation",
+            "Sample education",
+            "Sample furniture",
+            "Sample property tax",
+            "Sample water bill",
+        ):
+            self.assertEqual(names.count(bill), 1)
+        water = cash.bills.loc[cash.bills["Bill"].eq("Sample water bill")].iloc[0]
+        self.assertEqual(water["Status"], "Paid")
+        # 8000 recurring + 400 interest + 200 + 100 + 2000 + 500 + 40 + 10 + 15 + 20 + 30.
+        # The paid $50 and the $300 checking total are not added again.
+        self.assertAlmostEqual(cash.bills_due, 11315)
+        self.assertAlmostEqual(float(cash.bills.loc[cash.bills["Bill"].eq(RECURRING_BILL), "Amount"].iloc[0]), 8000)
+
+    def test_past_due_card_stays_on_the_selected_month(self) -> None:
+        import pandas as pd
+
+        months = _one_month(income_excl_lbsf=5000, exp_cards_full=2000, exp_loc_interest=0)
+        cards = pd.DataFrame(
+            [
+                ["Sample card ending 4444", "2026-11-06", 800, 40, 800, 40, "Statement", "Statement", ""],
+                ["Sample card ending 1111", "2026-12-18", 200, 20, 200, 20, "Statement", "Statement", ""],
+            ],
+            columns=list(CARD_COLUMNS),
+        )
+        december = month_cash_view(
+            months,
+            empty_due_items(),
+            cards,
+            empty_due_items(),
+            empty_income_sources(),
+            "2026-12",
+            today=date(2026, 12, 16),
+        )
+        names = december.bills["Bill"].tolist()
+        self.assertEqual(names.count("Sample card ending 4444"), 1)
+        self.assertEqual(names.count("Sample card ending 1111"), 1)
+        self.assertNotIn(CARD_BILL, names)
+        past = december.bills.loc[december.bills["Bill"].eq("Sample card ending 4444")].iloc[0]
+        self.assertEqual(str(past["Due date"])[:10], "2026-11-06")
+        self.assertAlmostEqual(float(past["Amount"]), 800)
+        self.assertIn("Past due.", past["Notes"])
+        self.assertLess(
+            december.bills.index[december.bills["Bill"].eq("Sample card ending 4444")][0],
+            december.bills.index[december.bills["Bill"].eq("Sample card ending 1111")][0],
+        )
+        only_past = cards.iloc[0:1].reset_index(drop=True)
+        later = month_cash_view(
+            months,
+            empty_due_items(),
+            only_past,
+            empty_due_items(),
+            empty_income_sources(),
+            "2026-12",
+            today=date(2026, 12, 16),
+        )
+        january = month_cash_view(
+            months,
+            empty_due_items(),
+            cards,
+            empty_due_items(),
+            empty_income_sources(),
+            "2027-01",
+            today=date(2026, 12, 16),
+        )
+        self.assertNotIn("Sample card ending 4444", january.bills["Bill"].tolist())
+        self.assertIn("Sample card ending 4444", later.bills["Bill"].tolist())
+        self.assertIn(CARD_BILL, later.bills["Bill"].tolist())
+        november = month_cash_view(months, empty_due_items(), cards, empty_due_items(), empty_income_sources(), "2026-11")
+        self.assertEqual(november.bills["Bill"].tolist().count("Sample card ending 4444"), 1)
+        self.assertNotIn("Past due.", november.bills.loc[november.bills["Bill"].eq("Sample card ending 4444"), "Notes"].iloc[0])
+        self.assertNotIn("Sample card ending 1111", november.bills["Bill"].tolist())
+
+
 class ClockTests(unittest.TestCase):
     def test_sample_today_is_ignored_unless_the_sample_file_is_the_source(self) -> None:
         pinned = date(2026, 5, 5)
@@ -511,12 +1110,35 @@ with patch("kirbancials.clock.phoenix_today", return_value=date(2026, 12, 15)):
         app = AppTest.from_string(script, default_timeout=60).run()
         self.assertEqual(list(app.exception), [])
         self.assertIn(SAMPLE_BANNER, [node.value for node in app.warning])
-        self.assertEqual([metric.label for metric in app.metric], ["Net", "Short months", "Peak balance-sheet drain"])
-        self.assertEqual(app.metric[0].value, format_signed_money(summary.net))
-        self.assertEqual(app.metric[0].delta, f"Net excl. LBSF: {format_money(summary.net_excl_lbsf)}")
-        self.assertEqual(app.metric[1].value, str(summary.short_months))
-        self.assertEqual(app.metric[2].value, format_money(summary.peak_drain))
-        shown = app.dataframe[0].value
+        self.assertEqual(
+            [metric.label for metric in app.metric],
+            [
+                "Starting income",
+                "Bills still due",
+                "Shortfall",
+                "Net",
+                "Short months",
+                "Peak balance-sheet drain",
+            ],
+        )
+        self.assertEqual(_metric(app, "Starting income").value, format_money(12000))
+        self.assertEqual(_metric(app, "Bills still due").value, format_money(13400))
+        self.assertEqual(_metric(app, "Shortfall").value, format_signed_money(-1400))
+        self.assertEqual(_metric(app, "Net").value, format_signed_money(summary.net))
+        self.assertEqual(_metric(app, "Net").delta, f"Net excl. LBSF: {format_money(summary.net_excl_lbsf)}")
+        self.assertEqual(_metric(app, "Short months").value, str(summary.short_months))
+        self.assertEqual(_metric(app, "Peak balance-sheet drain").value, format_money(summary.peak_drain))
+        self.assertEqual(app.selectbox[0].label, "Month")
+        self.assertEqual(app.selectbox[0].value, "2026-12")
+        income = _frame_with(app, "Source")
+        self.assertEqual(income["Source"].tolist(), ["Cura", "Chipotle"])
+        self.assertAlmostEqual(float(income.iloc[0]["Amount"]), 5000)
+        self.assertAlmostEqual(float(income.iloc[1]["Amount"]), 7000)
+        bills = _frame_with(app, "Cash left")
+        self.assertIn("Line of credit principal paydown", bills["Bill"].tolist())
+        self.assertIn("Garden wedding payment (sample)", bills["Bill"].tolist())
+        self.assertEqual(bills.loc[bills["Bill"].eq("Sample water bill"), "Status"].iloc[0], "Paid")
+        shown = _frame_with(app, "Expected income")
         self.assertEqual(len(shown), 12)
         self.assertEqual(shown.iloc[0]["Month"], "2026-12 · this month")
         self.assertEqual(
@@ -533,18 +1155,29 @@ with patch("kirbancials.clock.phoenix_today", return_value=date(2026, 12, 15)):
         )
         self.assertEqual(
             [node.value for node in app.subheader],
-            ["Monthly plan", "Running total", "Cards due", "Other Expenses Due", "Plan vs actual"],
+            ["This month", "Monthly plan", "Running total", "Cards due", "Other Expenses Due", "Plan vs actual"],
         )
-        cards = app.dataframe[1].value
+        cards = _frame_with(app, "Card")
         self.assertEqual(cards.iloc[0]["Card"], "Sample card ending 1111")
         self.assertIn(NOT_ON_FILE, cards["Statement"].tolist())
         self.assertEqual(cards.iloc[-1]["Card"], "Total")
-        descriptions = app.dataframe[2].value["Description"].tolist()
+        descriptions = _frame_with(app, "Description")["Description"].tolist()
         self.assertIn("Garden wedding payment (sample)", descriptions)
         self.assertIn("Sample club dues", descriptions)
-        self.assertIn("2026-11", app.dataframe[3].value["Month"].tolist())
+        self.assertIn("2026-11", _frame_with(app, "Actual income")["Month"].tolist())
         captions = "\n".join(node.value for node in app.caption)
         self.assertIn(DUE_NOTE, captions)
+        self.assertIn(THIS_MONTH_CAPTION, captions)
+        self.assertIn(CARD_STATEMENT_CAPTION, captions)
+        self.assertIn(PLAN_BELOW_CAPTION, captions)
+        self.assertIn("Showing Dec 2026, this month.", captions)
+        self.assertIn("Usual income", captions)
+        self.assertIn("Bills due", captions)
+        spoken = "\n".join(
+            [captions, *[node.value for node in app.subheader], *[metric.label for metric in app.metric]]
+        ).casefold()
+        self.assertNotIn("priority", spoken)
+        self.assertNotIn("recommend", spoken)
         self.assertIn("Harbor Note", captions)
         self.assertIn("Oak Street lease", captions)
         self.assertIn("earmarked", captions.casefold())
@@ -603,8 +1236,10 @@ with patch("kirbancials.clock.phoenix_today", return_value=date(2026, 12, 15)):
 """
         app = AppTest.from_string(script, default_timeout=60).run()
         self.assertEqual(list(app.exception), [])
-        self.assertEqual(app.metric[0].value, format_signed_money(summary.net))
-        self.assertFalse(app.metric[0].delta)
+        self.assertEqual(_metric(app, "Net").value, format_signed_money(summary.net))
+        self.assertFalse(_metric(app, "Net").delta)
+        self.assertEqual(_metric(app, "Starting income").value, format_money(12000))
+        self.assertEqual(_metric(app, "Shortfall").value, format_signed_money(-1400))
         captions = "\n".join(node.value for node in app.caption)
         self.assertNotIn("Net excl. LBSF", captions)
         self.assertIn("left out", captions)
@@ -632,11 +1267,24 @@ with patch("kirbancials.clock.phoenix_today", return_value=date(2026, 12, 15)):
         labels = [metric.label for metric in app.metric]
         self.assertEqual(
             labels,
-            ["Net", "Short months", "Peak balance-sheet drain", "Card statement deferred"],
+            [
+                "Starting income",
+                "Bills still due",
+                "Shortfall",
+                "Net",
+                "Short months",
+                "Peak balance-sheet drain",
+                "Card statement deferred",
+            ],
         )
-        self.assertEqual(app.metric[3].value, format_money(2850))
-        self.assertAlmostEqual(float(app.dataframe[0].value.iloc[0]["Card payment"]), 150)
-        self.assertAlmostEqual(float(app.dataframe[0].value.iloc[1]["Card payment"]), 2000)
+        self.assertEqual(_metric(app, "Card statement deferred").value, format_money(2850))
+        self.assertEqual(_metric(app, "Shortfall").value, format_signed_money(-1400))
+        plan = _frame_with(app, "Expected income")
+        self.assertAlmostEqual(float(plan.iloc[0]["Card payment"]), 150)
+        self.assertAlmostEqual(float(plan.iloc[1]["Card payment"]), 2000)
+        bills = _frame_with(app, "Cash left")
+        card_amounts = bills.loc[bills["Bill"].eq("Sample card ending 1111"), "Amount"]
+        self.assertAlmostEqual(float(card_amounts.iloc[0]), 2000)
         captions = "\n".join(node.value for node in app.caption)
         self.assertIn(DEFERRED_CAPTION, captions)
         self.assertIn("still owed", captions.casefold())
@@ -662,7 +1310,7 @@ with patch("kirbancials.clock.phoenix_today", return_value=date(2024, 1, 1)):
 """
         app = AppTest.from_string(script, default_timeout=60).run()
         self.assertEqual(list(app.exception), [])
-        frame = app.dataframe[0].value
+        frame = _frame_with(app, "Expected income")
         self.assertEqual(len(frame), 24)
         self.assertEqual(frame.iloc[0]["Month"], "2026-12")
         self.assertEqual(frame.iloc[-1]["Month"], "2028-11")

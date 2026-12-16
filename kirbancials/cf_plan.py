@@ -1,4 +1,4 @@
-"""Cash-flow plan for the next 12 or 24 months.
+"""Cash-flow plan for the next 12 or 24 months, and cash for one month.
 
 FINANCE_CF_PLAN_CSV_GZ is base64(gzip(text)) and wins when both are set.
 FINANCE_CF_PLAN_CSV is the same text plain. Then /etc/secrets/cf_plan.csv,
@@ -6,14 +6,21 @@ then sample_data/cf_plan.csv.
 
 The file is several CSV tables. Each one starts with a marker row
 ``CF_PLAN_TABLE,<name>``. Required tables are ``months`` and ``meta``.
-``due_items``, ``cards``, and ``actuals`` may be absent or empty.
+``due_items``, ``cards``, ``actuals``, ``income_sources``, and ``fixed_bills``
+may be absent or empty.
 
-The monthly table shows the file's income, expense, net, and cumulative
+The page opens with one month. That month defaults to today in
+America/Phoenix, and the menu can show any other month in the plan. It
+starts with Cura and Chipotle, then lists each bill on its due date and the
+cash left. Cura is the note payment and is included here. The 12-month and
+24-month plan below is unchanged: that plan still sets the note aside for
+the line of credit. Switching "Include LBSF note" or the card scenario only
+changes that long plan. The one-month view uses statement card amounts.
+
+The long-plan table shows the file's income, expense, net, and cumulative
 columns. It does not show a BS drain column. ``bs_drain_*`` stays in the
 file for Peak balance-sheet drain and the chart shading. The page does not
-rebuild income, card cash, or interest from bank transactions. Switching
-"Include LBSF note" or the card scenario only changes which of those
-columns is shown.
+rebuild income, card cash, or interest from bank transactions.
 
 The gzip text should stay under 60 KB of base64. Do not commit a live file.
 
@@ -24,6 +31,7 @@ secret-file loads ignore it and use the Phoenix clock.
 
 from __future__ import annotations
 
+import calendar
 import io
 import os
 import re
@@ -89,6 +97,45 @@ CHART_CAPTION = (
     "Shading is the running total below zero."
 )
 DUE_NOTE = "Send a new due item and it will be added to this list."
+THIS_MONTH_CAPTION = (
+    "Starts with Cura and Chipotle, then each bill on the day it is due. "
+    "Cash left starts at that income and drops as each unpaid bill comes due. "
+    "Paid items stay on the list and do not change the cash left. "
+    "Cura is the note payment and is included here. "
+    "The 12-month plan still sets that note aside for the line of credit."
+)
+INCOME_FALLBACK_CAPTION = (
+    "Cura is the note payment and is included. "
+    "The other amount is the rest of this month's usual income."
+)
+NO_USUAL_INCOME_CAPTION = "No usual income is listed for this month."
+FIXED_FALLBACK_CAPTION = (
+    "Recurring bills and line of credit interest have no due date in the file, "
+    "so they are counted on the 1st. Checking-paid bills are counted on the 1st "
+    "only when they are not already listed on a due date."
+)
+CARD_STATEMENT_CAPTION = (
+    "Card amounts are the statement due. A card with no statement stays on the list "
+    "and does not change the cash left."
+)
+PAYDOWN_ROW_NOTE = "Not subtracted from the cash left."
+PLAN_BELOW_CAPTION = "The 12-month and 24-month plan is below."
+CASH_MONTH_KEY = "cf_cash_month"
+RECURRING_BILL = "Recurring bills"
+CHECKING_BILL = "Checking-paid bills"
+INTEREST_BILL = "Line of credit interest"
+CARD_BILL = "Card payment"
+NO_DUE_DATE_NOTE = "No due date on file."
+CARD_LUMP_NOTE = "No due date on file. This is the usual card spend for the month."
+CHECKING_ZERO_NOTE = "Amount is not on file yet."
+CHECKING_DUE_CATEGORY = "Fixed expenses (9554)"
+PAST_DUE_NOTE = "Past due."
+CASH_COLUMNS = ("Due date", "Bill", "Amount", "Status", "Cash left", "Notes")
+INCOME_LINE_COLUMNS = ("Source", "Amount", "Date")
+INCOME_SOURCE_COLUMNS = ("Month", "Source", "Amount")
+CURA_LABEL = "Cura"
+CHIPOTLE_LABEL = "Chipotle"
+OTHER_USUAL_INCOME = "Other usual income"
 DOUBLE_COUNT_CAPTION = (
     "Everyday card spend is not added on top of this month's statement. "
     "The statement pays charges already made. Later months use everyday spend as the next statement."
@@ -206,6 +253,8 @@ class CFPlan:
     due_items: pd.DataFrame
     cards: pd.DataFrame
     actuals: pd.DataFrame
+    income_sources: pd.DataFrame
+    fixed_bills: pd.DataFrame
     meta: dict[str, str]
     source_label: str
     is_sample: bool
@@ -223,6 +272,21 @@ class PlanSummary:
     cards_deferred: float
 
 
+@dataclass(frozen=True)
+class MonthCash:
+    """Usual income for one month, the bills due, and the cash left."""
+
+    month: str
+    starting_income: float
+    income_lines: pd.DataFrame
+    used_income_fallback: bool
+    bills: pd.DataFrame
+    bills_due: float
+    left: float
+    used_fixed_fallback: bool
+    paydown_note: float | None
+
+
 def empty_months() -> pd.DataFrame:
     """Empty months frame with the columns the page switches on."""
     data: dict[str, pd.Series] = {"Month": pd.Series(dtype="string")}
@@ -235,6 +299,27 @@ def empty_months() -> pd.DataFrame:
 def empty_due_items() -> pd.DataFrame:
     frame = pd.DataFrame({column: pd.Series(dtype="string") for column in DUE_COLUMNS})
     frame["Amount"] = pd.Series(dtype="float64")
+    return frame
+
+
+def empty_income_sources() -> pd.DataFrame:
+    frame = pd.DataFrame({column: pd.Series(dtype="string") for column in (*INCOME_SOURCE_COLUMNS, "Date")})
+    frame["Amount"] = pd.Series(dtype="float64")
+    return frame
+
+
+def empty_income_lines() -> pd.DataFrame:
+    frame = pd.DataFrame({column: pd.Series(dtype="object") for column in INCOME_LINE_COLUMNS})
+    frame["Amount"] = pd.Series(dtype="float64")
+    frame["Date"] = pd.to_datetime(frame["Date"])
+    return frame
+
+
+def empty_cash_bills() -> pd.DataFrame:
+    frame = pd.DataFrame({column: pd.Series(dtype="object") for column in CASH_COLUMNS})
+    frame["Due date"] = pd.to_datetime(frame["Due date"])
+    frame["Amount"] = pd.Series(dtype="float64")
+    frame["Cash left"] = pd.Series(dtype="float64")
     return frame
 
 
@@ -258,6 +343,8 @@ def empty_cf_plan(label: str, is_sample: bool, warning: str | None) -> CFPlan:
         empty_due_items(),
         empty_cards(),
         empty_actuals(),
+        empty_income_sources(),
+        empty_due_items(),
         {},
         label,
         is_sample,
@@ -319,12 +406,14 @@ def parse_cf_plan(text: str) -> CFPlan:
 
     The caller receives copies, so a later edit cannot change the cache.
     """
-    months, due_items, cards, actuals, meta, warning = _parse_cf_plan_cached(text)
+    months, due_items, cards, actuals, income_sources, fixed_bills, meta, warning = _parse_cf_plan_cached(text)
     return CFPlan(
         months.copy(),
         due_items.copy(),
         cards.copy(),
         actuals.copy(),
+        income_sources.copy(),
+        fixed_bills.copy(),
         dict(meta),
         "text",
         False,
@@ -452,6 +541,84 @@ def due_items_view(items: pd.DataFrame) -> pd.DataFrame:
         out[column] = out[column].map(_text)
     out = out.sort_values("Date", ascending=True, na_position="last", kind="mergesort")
     return out.loc[:, columns].reset_index(drop=True)
+
+
+def cash_outcome_label(left: float) -> str:
+    """Shortfall when cash left is negative, surplus when it is positive."""
+    cents = round(float(left), 2)
+    if cents < 0:
+        return "Shortfall"
+    if cents > 0:
+        return "Surplus"
+    return "Even"
+
+
+def default_cash_month(months: pd.DataFrame, today: date, plan_start: str = "") -> str:
+    """The current month when the plan has it, otherwise the plan start."""
+    if months.empty or "Month" not in months.columns:
+        return ""
+    have = [_text(value) for value in months["Month"].tolist() if _MONTH.fullmatch(_text(value))]
+    if not have:
+        return ""
+    key = f"{today.year:04d}-{today.month:02d}"
+    if key in have:
+        return key
+    start = _text(plan_start)
+    if start in have:
+        return start
+    return have[0]
+
+
+def month_cash_view(
+    months: pd.DataFrame,
+    due_items: pd.DataFrame,
+    cards: pd.DataFrame,
+    fixed_bills: pd.DataFrame,
+    income_sources: pd.DataFrame,
+    month: str,
+    *,
+    today: date | None = None,
+) -> MonthCash:
+    """Cash for one month: Cura and Chipotle, then bills on their due dates.
+
+    Starting income is Cura plus Chipotle. Cura is the note payment. A source
+    named for the LBSF note is labeled Cura and included. VWH is not used in
+    its place. When the month has no source rows, Cura is ``lbsf_receipt``
+    when that column exists, plus ``income_excl_lbsf`` as the rest. Fixed
+    bills with a date replace the recurring, checking, and interest lumps.
+    One-off items still come from ``due_items``. Checking-paid rows already
+    in ``due_items`` under Fixed expenses (9554) are listed on their own
+    dates and are not added again as ``exp_checking_unobserved``. Recurring
+    bills and line-of-credit interest stay as lumps when no due date is on
+    file. A line-of-credit principal paydown stays on the list when that
+    row is in the month, and it is not subtracted. Cura stays in the income.
+    Card rows are the statement amount, including a card that is past due.
+    When no card is due in the month, one line uses ``exp_cards_full``.
+    Paid rows stay in the list and do not reduce cash left. A zero amount
+    stays in the list.
+    """
+    row = _month_series(months, month)
+    lines, starting, fallback = _income_for_month(income_sources, row, month)
+    drafts, used_fixed_fallback = _bill_drafts(
+        row,
+        due_items,
+        cards,
+        fixed_bills,
+        month,
+        today=today,
+    )
+    bills, bills_due, left = _cash_after_bills(drafts, starting)
+    return MonthCash(
+        month=_text(month),
+        starting_income=starting,
+        income_lines=lines,
+        used_income_fallback=fallback,
+        bills=bills,
+        bills_due=bills_due,
+        left=left,
+        used_fixed_fallback=used_fixed_fallback,
+        paydown_note=_paydown_note_amount(row, bills),
+    )
 
 
 def cards_view(cards: pd.DataFrame) -> pd.DataFrame:
@@ -637,6 +804,7 @@ def render_cf_planning() -> None:
 
     today = page_today(load.is_sample)
     _intro(load, today)
+    _render_this_month(load, today)
     include_lbsf, count, pay_in_full = _controls(load.meta)
     _rule_captions(load.meta, include_lbsf)
     window = window_months(load.months, _plan_start(load.meta), count)
@@ -671,13 +839,31 @@ def _read_file(path: Path) -> str:
 @st.cache_data(show_spinner=False)
 def _parse_cf_plan_cached(
     text: str,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, str], str | None]:
+) -> tuple[
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+    dict[str, str],
+    str | None,
+]:
     return _parse_cf_plan(text)
 
 
 def _parse_cf_plan(
     text: str,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, dict[str, str], str | None]:
+) -> tuple[
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+    dict[str, str],
+    str | None,
+]:
     blocks = _split_tables(text)
     missing = [name for name in ("months", "meta") if name not in blocks]
     if missing:
@@ -689,13 +875,25 @@ def _parse_cf_plan(
     due_items, due_warning = _parse_optional(blocks.get("due_items"), _parse_due, empty_due_items)
     cards, card_warning = _parse_optional(blocks.get("cards"), _parse_cards, empty_cards)
     actuals, actual_warning = _parse_optional(blocks.get("actuals"), _parse_actuals, empty_actuals)
+    income_sources, income_warning = _parse_optional(
+        blocks.get("income_sources"),
+        _parse_income_sources,
+        empty_income_sources,
+    )
+    fixed_bills, fixed_warning = _parse_optional(
+        blocks.get("fixed_bills"),
+        _parse_fixed_bills,
+        empty_due_items,
+    )
     warning = _join(
         month_warning,
         due_warning,
         card_warning,
         actual_warning,
+        income_warning,
+        fixed_warning,
     )
-    return months, due_items, cards, actuals, meta, warning
+    return months, due_items, cards, actuals, income_sources, fixed_bills, meta, warning
 
 
 def _split_tables(text: str) -> dict[str, str]:
@@ -791,11 +989,56 @@ def _parse_meta(text: str) -> dict[str, str]:
     return meta
 
 
-def _parse_due(text: str) -> tuple[pd.DataFrame, str | None]:
+def _parse_fixed_bills(text: str) -> tuple[pd.DataFrame, str | None]:
+    return _parse_due(text, table="fixed bills", noun="fixed-bill amount")
+
+
+def _parse_income_sources(text: str) -> tuple[pd.DataFrame, str | None]:
+    frame = _read_block(text)
+    missing = [column for column in INCOME_SOURCE_COLUMNS if column not in frame.columns]
+    if missing:
+        raise FinanceDataError(_MISSING_COLUMN + "income sources table: " + ", ".join(missing) + ".")
+    if frame.empty:
+        return empty_income_sources(), None
+    work = frame.apply(lambda column: column.map(_text))
+    work = work.loc[~work.eq("").all(axis=1)].copy()
+    if work.empty:
+        return empty_income_sources(), None
+    month_ok = work["Month"].map(lambda value: _MONTH.fullmatch(value) is not None)
+    source_ok = work["Source"].ne("")
+    amounts = work["Amount"].map(_number)
+    amount_bad = amounts.map(_is_nan)
+    keep = month_ok & source_ok & ~amount_bad
+    kept = work.loc[keep, ["Month", "Source"]].copy()
+    if kept.empty:
+        kept = empty_income_sources()
+    else:
+        kept["Amount"] = amounts.loc[kept.index].astype(float)
+        kept["Month"] = kept["Month"].astype("string")
+        kept["Source"] = kept["Source"].astype("string")
+        if "Date" in work.columns:
+            kept["Date"] = work.loc[kept.index, "Date"].astype("string")
+        else:
+            kept["Date"] = ""
+        kept = kept.reset_index(drop=True)
+    warning = _join(
+        _drop_sentence(int((~month_ok).sum()), "Month could not be read"),
+        _drop_sentence(int((month_ok & ~source_ok).sum()), "a source was blank"),
+        _drop_sentence(int((month_ok & source_ok & amount_bad).sum()), "an income amount could not be read"),
+    )
+    return kept, warning
+
+
+def _parse_due(
+    text: str,
+    *,
+    table: str = "due items",
+    noun: str = "due-item amount",
+) -> tuple[pd.DataFrame, str | None]:
     frame = _read_block(text)
     missing = [column for column in DUE_COLUMNS if column not in frame.columns]
     if missing:
-        raise FinanceDataError(_MISSING_COLUMN + "due items table: " + ", ".join(missing) + ".")
+        raise FinanceDataError(_MISSING_COLUMN + table + " table: " + ", ".join(missing) + ".")
     if frame.empty:
         return empty_due_items(), None
     work = frame.apply(lambda column: column.map(_text))
@@ -807,7 +1050,7 @@ def _parse_due(text: str) -> tuple[pd.DataFrame, str | None]:
     work["Amount"] = amounts.astype(float)
     for column in ("Date", "Description", "Category", "Status", "Notes"):
         work[column] = work[column].astype("string")
-    warning = _issue_sentence(int(bad.sum()), "due-item amount")
+    warning = _issue_sentence(int(bad.sum()), noun)
     return work.loc[:, list(DUE_COLUMNS)].reset_index(drop=True), warning
 
 
@@ -877,6 +1120,91 @@ def _intro(load: CFPlan, today: date) -> None:
     as_of = _text(load.meta.get("as_of", "")) or today.isoformat()
     timezone = _text(load.meta.get("timezone", "")) or "America/Phoenix"
     st.caption(f"As of {as_of} ({timezone}).")
+
+
+def _render_this_month(load: CFPlan, today: date) -> None:
+    st.subheader("This month")
+    st.caption(THIS_MONTH_CAPTION)
+    if load.months.empty:
+        st.caption("No months in this plan.")
+        return
+    month = _pick_cash_month(load.months, today, _plan_start(load.meta))
+    if month == "":
+        st.caption("No months in this plan.")
+        return
+    phrase = _month_phrase(month)
+    today_key = today.strftime("%Y-%m")
+    if month == today_key:
+        st.caption(f"Showing {phrase}, this month.")
+    else:
+        st.caption(f"Showing {phrase}.")
+    cash = month_cash_view(
+        load.months,
+        load.due_items,
+        load.cards,
+        load.fixed_bills,
+        load.income_sources,
+        month,
+        today=today,
+    )
+    if not cash.income_lines.empty:
+        st.caption("Usual income")
+        show_money_table(cash.income_lines, ["Amount"])
+    if cash.used_income_fallback:
+        st.caption(INCOME_FALLBACK_CAPTION)
+    elif cash.income_lines.empty:
+        st.caption(NO_USUAL_INCOME_CAPTION)
+    _render_cash_metrics(cash)
+    if cash.paydown_note is not None:
+        st.caption(
+            f"A line of credit principal paydown of {format_money(cash.paydown_note)} "
+            "is not taken out of this month's cash. Cura stays in the income."
+        )
+    if cash.used_fixed_fallback:
+        st.caption(FIXED_FALLBACK_CAPTION)
+    st.caption(CARD_STATEMENT_CAPTION)
+    if cash.bills.empty:
+        st.caption("No bills due this month.")
+    else:
+        st.caption("Bills due")
+        show_money_table(cash.bills, ["Amount", "Cash left"])
+    st.caption(PLAN_BELOW_CAPTION)
+
+
+def _pick_cash_month(months: pd.DataFrame, today: date, plan_start: str) -> str:
+    seen: list[str] = []
+    for value in months["Month"].tolist():
+        month = _text(value)
+        if _MONTH.fullmatch(month) and month not in seen:
+            seen.append(month)
+    if not seen:
+        return ""
+    default = default_cash_month(months, today, plan_start)
+    current = st.session_state.get(CASH_MONTH_KEY)
+    if current not in seen:
+        st.session_state[CASH_MONTH_KEY] = default if default in seen else seen[0]
+    today_key = today.strftime("%Y-%m")
+    picked = st.selectbox(
+        "Month",
+        seen,
+        format_func=lambda month: _cash_month_label(month, today_key),
+        key=CASH_MONTH_KEY,
+    )
+    return _text(picked)
+
+
+def _render_cash_metrics(cash: MonthCash) -> None:
+    columns = st.columns(3)
+    columns[0].metric("Starting income", format_money(cash.starting_income), border=True)
+    columns[1].metric("Bills still due", format_money(cash.bills_due), border=True)
+    columns[2].metric(cash_outcome_label(cash.left), format_signed_money(cash.left), border=True)
+
+
+def _cash_month_label(month: str, today_key: str) -> str:
+    phrase = _month_phrase(month)
+    if month == today_key:
+        return f"{phrase} (this month)"
+    return phrase
 
 
 def _controls(meta: Mapping[str, str]) -> tuple[bool, int, bool]:
@@ -994,6 +1322,421 @@ def _render_actuals(actuals: pd.DataFrame) -> None:
         return
     st.caption(ACTUALS_NOTE)
     show_money_table(view, ACTUAL_MONEY)
+
+
+def _month_series(months: pd.DataFrame, month: str) -> pd.Series | None:
+    if months.empty or "Month" not in months.columns:
+        return None
+    match = months.loc[months["Month"].map(_text).eq(_text(month))]
+    if match.empty:
+        return None
+    return match.iloc[0]
+
+
+def _income_for_month(
+    sources: pd.DataFrame,
+    row: pd.Series | None,
+    month: str,
+) -> tuple[pd.DataFrame, float, bool]:
+    """Cura plus Chipotle, or the month total with the note still included."""
+    named = _named_income_rows(sources, month)
+    if named is None:
+        lines, total = _fallback_income_lines(row)
+        return lines, total, True
+    built = _starting_lines(named, row)
+    return _income_frame(built), _sum_amounts(amount for _, amount, _ in built), False
+
+
+def _named_income_rows(sources: pd.DataFrame, month: str) -> list[tuple[str, float, str]] | None:
+    """Rows for the month, or None when the month is not in the table."""
+    if sources is None or sources.empty or "Month" not in sources.columns or "Source" not in sources.columns:
+        return None
+    keys = sources["Month"].map(_text)
+    chosen = sources.loc[keys.eq(_text(month))]
+    if chosen.empty:
+        return None
+    rows: list[tuple[str, float, str]] = []
+    for _, record in chosen.iterrows():
+        source = _text(record.get("Source"))
+        if source == "":
+            continue
+        amount = _number(record.get("Amount")) if "Amount" in chosen.columns else float("nan")
+        when = _text(record.get("Date")) if "Date" in chosen.columns else ""
+        rows.append((source, amount, when))
+    if not rows:
+        return None
+    return rows
+
+
+def _starting_lines(
+    named: list[tuple[str, float, str]],
+    row: pd.Series | None,
+) -> list[tuple[str, float, str]]:
+    """Cura and Chipotle only. A note alias is labeled Cura and kept."""
+    explicit_cura = any(_text(source).casefold() == "cura" for source, _, _ in named)
+    grouped: dict[str, list[tuple[float, str]]] = {CURA_LABEL: [], CHIPOTLE_LABEL: []}
+    for source, amount, when in named:
+        if _is_nan(amount):
+            continue
+        label = _starting_label(source)
+        if label is None:
+            continue
+        if label == CURA_LABEL and explicit_cura and _text(source).casefold() != "cura":
+            continue
+        grouped[label].append((round(float(amount), 2), when))
+    if not grouped[CURA_LABEL] and row is not None:
+        receipt = _optional_amount(row, "lbsf_receipt")
+        if receipt is not None:
+            grouped[CURA_LABEL].append((receipt, ""))
+    lines: list[tuple[str, float, str]] = []
+    for label in (CURA_LABEL, CHIPOTLE_LABEL):
+        items = grouped[label]
+        if not items:
+            continue
+        total = _sum_amounts(amount for amount, _when in items)
+        when = next((date for _amount, date in items if _text(date)), "")
+        lines.append((label, total, when))
+    return lines
+
+
+def _fallback_income_lines(row: pd.Series | None) -> tuple[pd.DataFrame, float]:
+    """No source rows: keep the note as Cura and the rest of usual income."""
+    if row is None:
+        return empty_income_lines(), 0.0
+    lines: list[tuple[str, float, str]] = []
+    receipt = _optional_amount(row, "lbsf_receipt")
+    if receipt is not None:
+        lines.append((CURA_LABEL, receipt, ""))
+    other = _optional_amount(row, "income_excl_lbsf")
+    if other is not None:
+        lines.append((OTHER_USUAL_INCOME, other, ""))
+    if not lines:
+        income = _optional_amount(row, "income")
+        if income is not None:
+            lines.append(("Usual income", income, ""))
+    return _income_frame(lines), _sum_amounts(amount for _, amount, _ in lines)
+
+
+def _income_frame(lines: list[tuple[str, float, str]]) -> pd.DataFrame:
+    if not lines:
+        return empty_income_lines()
+    frame = pd.DataFrame(
+        {
+            "Source": [label for label, _, _ in lines],
+            "Amount": [amount for _, amount, _ in lines],
+            "Date": [when for _, _, when in lines],
+        }
+    )
+    frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+    frame["Amount"] = pd.to_numeric(frame["Amount"], errors="coerce")
+    return frame
+
+
+def _sum_amounts(amounts) -> float:
+    total = 0.0
+    for amount in amounts:
+        total = round(total + float(amount), 2)
+    return total
+
+
+def _starting_label(source: object) -> str | None:
+    """Cura for the note, Chipotle for Chipotle. Other names are not the start."""
+    name = " ".join(_text(source).casefold().split())
+    if name == "":
+        return None
+    if "chipotle" in name:
+        return CHIPOTLE_LABEL
+    if name == "cura" or _is_note_receipt(source):
+        return CURA_LABEL
+    return None
+
+
+def _is_note_receipt(source: object) -> bool:
+    """True for the note principal. Interest on the note is not Cura."""
+    name = " ".join(_text(source).casefold().split())
+    if name == "":
+        return False
+    if "harbor note" in name or "note receipt" in name:
+        return True
+    if name in {"note", "note receipts"}:
+        return True
+    return "lbsf" in name and "interest" not in name
+
+
+def _bill_drafts(
+    row: pd.Series | None,
+    due_items: pd.DataFrame,
+    cards: pd.DataFrame,
+    fixed_bills: pd.DataFrame,
+    month: str,
+    *,
+    today: date | None = None,
+) -> tuple[list[dict[str, object]], bool]:
+    drafts: list[dict[str, object]] = []
+    order = 0
+
+    def add(when: object, bill: str, amount: float, status: str, notes: str) -> None:
+        nonlocal order
+        drafts.append(
+            {
+                "Due date": when,
+                "Bill": bill,
+                "Amount": amount,
+                "Status": status,
+                "Notes": notes,
+                "_order": order,
+            }
+        )
+        order += 1
+
+    fixed = _dated_in_month(fixed_bills, month, "Date")
+    due = _dated_in_month(due_items, month, "Date")
+    used_fallback = fixed.empty
+    if used_fallback:
+        for when, bill, amount, status, notes in _fallback_lumps(
+            row,
+            month,
+            skip_checking=_has_checking_due_items(due),
+        ):
+            add(when, bill, amount, status, notes)
+    else:
+        for _, record in fixed.iterrows():
+            add(
+                record["_date"],
+                _text(record.get("Description")) or "Bill",
+                _number(record.get("Amount")),
+                _text(record.get("Status")),
+                _text(record.get("Notes")),
+            )
+    for _, record in due.iterrows():
+        add(
+            record["_date"],
+            _text(record.get("Description")) or "Bill",
+            _number(record.get("Amount")),
+            _text(record.get("Status")),
+            _text(record.get("Notes")),
+        )
+    in_month, past_due = _cards_for_month(cards, month, today)
+    for _, record in past_due.iterrows():
+        _add_card(add, record, past_due=True)
+    for _, record in in_month.iterrows():
+        _add_card(add, record, past_due=False)
+    if in_month.empty:
+        full = _optional_amount(row, "exp_cards_full") if row is not None else None
+        if full is not None:
+            add(_month_end(month), CARD_BILL, full, "Due", CARD_LUMP_NOTE)
+    return drafts, used_fallback
+
+
+def _has_checking_due_items(due: pd.DataFrame) -> bool:
+    """True when this month already lists checking-paid bills on a due date."""
+    if due.empty or "Category" not in due.columns:
+        return False
+    return any(_is_checking_due_category(value) for value in due["Category"])
+
+
+def _is_checking_due_category(category: object) -> bool:
+    return " ".join(_text(category).casefold().split()) == CHECKING_DUE_CATEGORY.casefold()
+
+
+def _cards_for_month(
+    cards: pd.DataFrame,
+    month: str,
+    today: date | None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Cards due in the month, plus unpaid cards past due on the current month."""
+    in_month = _dated_in_month(cards, month, "DueDate")
+    current = today.strftime("%Y-%m") if today is not None else ""
+    if (
+        current != _text(month)
+        or cards is None
+        or cards.empty
+        or "DueDate" not in cards.columns
+        or not _MONTH.fullmatch(_text(month))
+    ):
+        return in_month, pd.DataFrame()
+    stamps = pd.to_datetime(cards["DueDate"], errors="coerce")
+    past = stamps.notna() & (stamps < _month_start(month))
+    kept = cards.loc[past].copy()
+    if kept.empty:
+        return in_month, kept
+    kept["_date"] = stamps.loc[kept.index]
+    return in_month, kept
+
+
+def _add_card(add, record: pd.Series, *, past_due: bool) -> None:
+    amount = _number(record.get("FullPayAmount")) if "FullPayAmount" in record.index else float("nan")
+    notes = _text(record.get("Notes"))
+    if _is_nan(amount) and notes == "":
+        notes = "Statement not on file."
+    if past_due and PAST_DUE_NOTE.casefold() not in notes.casefold():
+        notes = f"{notes} {PAST_DUE_NOTE}".strip()
+    add(record["_date"], _text(record.get("Card")) or "Card", amount, "Due", notes)
+
+
+def _fallback_lumps(
+    row: pd.Series | None,
+    month: str,
+    *,
+    skip_checking: bool,
+) -> list[tuple[object, str, float, str, str]]:
+    if row is None or not _MONTH.fullmatch(_text(month)):
+        return []
+    day = _month_start(month)
+    lumps: list[tuple[object, str, float, str, str]] = []
+    recurring = _recurring_amount(row)
+    if recurring is not None:
+        lumps.append((day, RECURRING_BILL, recurring, "Due", NO_DUE_DATE_NOTE))
+    if not skip_checking:
+        checking = _optional_amount(row, "exp_checking_unobserved")
+        if checking is not None:
+            note = CHECKING_ZERO_NOTE if abs(checking) < 0.005 else NO_DUE_DATE_NOTE
+            lumps.append((day, CHECKING_BILL, checking, "Due", note))
+    interest = _optional_amount(row, "exp_loc_interest")
+    if interest is not None:
+        lumps.append((day, INTEREST_BILL, interest, "Due", NO_DUE_DATE_NOTE))
+    return lumps
+
+
+def _recurring_amount(row: pd.Series) -> float | None:
+    """The recurring column, or recurring implied by the other month totals."""
+    explicit = _optional_amount(row, "exp_recurring")
+    if explicit is not None:
+        return explicit
+    other = _optional_amount(row, "exp_other")
+    interest = _optional_amount(row, "exp_loc_interest")
+    if other is None or interest is None:
+        return None
+    checking = _optional_amount(row, "exp_checking_unobserved")
+    paydown = _optional_amount(row, "exp_lbsf_paydown")
+    derived = round(
+        other - interest - (0.0 if checking is None else checking) - (0.0 if paydown is None else paydown),
+        2,
+    )
+    if abs(derived) < 0.005:
+        return None
+    return derived
+
+
+def _cash_after_bills(
+    drafts: list[dict[str, object]],
+    starting: float,
+) -> tuple[pd.DataFrame, float, float]:
+    if not drafts:
+        return empty_cash_bills(), 0.0, round(float(starting), 2)
+    ordered = sorted(drafts, key=lambda item: (_sort_date(item["Due date"]), int(item["_order"])))
+    cash = round(float(starting), 2)
+    counted = 0.0
+    rows: list[dict[str, object]] = []
+    for item in ordered:
+        amount = _number(item["Amount"])
+        status = _text(item["Status"])
+        notes = _text(item["Notes"])
+        bill = _text(item["Bill"])
+        if _is_principal_paydown(bill):
+            status = "Note"
+            if "not subtracted" not in notes.casefold():
+                notes = f"{notes} {PAYDOWN_ROW_NOTE}".strip()
+        elif _bill_counts(status, amount):
+            amount = round(float(amount), 2)
+            cash = round(cash - amount, 2)
+            counted = round(counted + amount, 2)
+        elif not _is_nan(amount):
+            amount = round(float(amount), 2)
+        rows.append(
+            {
+                "Due date": item["Due date"],
+                "Bill": bill,
+                "Amount": amount,
+                "Status": status,
+                "Cash left": cash,
+                "Notes": notes,
+            }
+        )
+    frame = pd.DataFrame(rows, columns=list(CASH_COLUMNS))
+    frame["Due date"] = pd.to_datetime(frame["Due date"], errors="coerce")
+    frame["Amount"] = pd.to_numeric(frame["Amount"], errors="coerce")
+    frame["Cash left"] = pd.to_numeric(frame["Cash left"], errors="coerce")
+    return frame, counted, cash
+
+
+def _sort_date(value: object) -> tuple[int, pd.Timestamp]:
+    stamp = pd.to_datetime(value, errors="coerce")
+    if pd.isna(stamp):
+        return (1, pd.Timestamp.max)
+    return (0, pd.Timestamp(stamp))
+
+
+def _dated_in_month(frame: pd.DataFrame, month: str, date_column: str) -> pd.DataFrame:
+    if frame is None or frame.empty or date_column not in frame.columns:
+        return pd.DataFrame()
+    stamps = pd.to_datetime(frame[date_column], errors="coerce")
+    keys = stamps.dt.strftime("%Y-%m")
+    kept = frame.loc[keys.eq(_text(month))].copy()
+    kept["_date"] = stamps.loc[kept.index]
+    return kept
+
+
+def _month_start(month: str) -> pd.Timestamp:
+    return pd.Timestamp(f"{month}-01")
+
+
+def _month_end(month: str) -> pd.Timestamp:
+    year = int(month[:4])
+    mon = int(month[5:7])
+    last = calendar.monthrange(year, mon)[1]
+    return pd.Timestamp(year=year, month=mon, day=last)
+
+
+def _optional_amount(row: pd.Series, column: str) -> float | None:
+    if column not in row.index:
+        return None
+    number = _number(row[column])
+    if _is_nan(number):
+        return None
+    return round(float(number), 2)
+
+
+def _is_paid_status(status: object) -> bool:
+    return _text(status).casefold() == "paid"
+
+
+def _is_principal_paydown(bill: object) -> bool:
+    """The line-of-credit principal paydown. Interest is still a bill."""
+    text = " ".join(_text(bill).casefold().split())
+    if text == "":
+        return False
+    if "paydown" in text:
+        return True
+    return "principal" in text and "line of credit" in text
+
+
+def _paydown_note_amount(row: pd.Series | None, bills: pd.DataFrame) -> float | None:
+    """Amount of the paydown note. None when this month has no paydown."""
+    total = 0.0
+    found = False
+    if bills is not None and not bills.empty and "Bill" in bills.columns:
+        for _, record in bills.iterrows():
+            if not _is_principal_paydown(record["Bill"]):
+                continue
+            found = True
+            amount = _number(record["Amount"])
+            if not _is_nan(amount):
+                total = round(total + amount, 2)
+    if found:
+        return total
+    if row is None:
+        return None
+    column = _optional_amount(row, "exp_lbsf_paydown")
+    if column is None or abs(column) < 0.005:
+        return None
+    return column
+
+
+def _bill_counts(status: object, amount: float) -> bool:
+    if _is_paid_status(status):
+        return False
+    return not _is_nan(amount)
 
 
 def _plan_start(meta: Mapping[str, str]) -> str:
